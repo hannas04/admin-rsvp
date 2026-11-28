@@ -368,7 +368,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 <script src="dashboard-extras.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="pass.js"></script>
+<script src="pass.js?v=2"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.3/html2pdf.bundle.min.js"></script>
 <script>
@@ -633,10 +633,17 @@ $('#waX').onclick=()=>$('#waDlg').close();
 
 /* ---------- Pass design: your graphic + QR position, saved per event ---------- */
 (function(){
+  if(typeof setPassDesign!=='function'||typeof makePassWith!=='function'||typeof passDesignFromRow!=='function'||typeof DEFAULT_PASS_LAYOUT==='undefined'){
+    window.loadPassDesign=function(){
+      const el=document.querySelector('#pdStatus');
+      if(el)el.textContent='This page is still using the OLD pass.js. Upload the new pass.js next to the dashboard file, then hard-refresh (Ctrl+Shift+R).';
+    };
+    return;
+  }
   const BUCKET='pass-designs';
   const SAMPLE={name:'Adaeze Okonkwo-Williams',plus_ones:2,ticket_code:'EL7K2M9Q'};
   const ids=['QrX','QrY','QrW','NameY','GuestsY'];
-  let row=null,file=null,blobUrl=null,busy=false,seq=0,timer=null;
+  let row=null,file=null,blobUrl=null,busy=false,seq=0,timer=null,problem='';
 
   const val=id=>$('#pd'+id);
   function readLayout(){
@@ -663,6 +670,7 @@ $('#waX').onclick=()=>$('#waDlg').close();
   function status(){
     const el=$('#pdStatus');
     if(!EV){el.textContent='Select or create an event first.';return}
+    if(problem){el.textContent=problem;$('#pdRemove').hidden=true;return}
     if(file)el.textContent='New graphic chosen. Adjust the sliders, then press Save pass design.';
     else if(row&&row.template)el.textContent='This event uses your uploaded graphic. Change the sliders and Save, or choose a new graphic.';
     else el.textContent='No graphic yet. The built-in pink pass is used. Choose a graphic to replace it.';
@@ -676,7 +684,9 @@ $('#waX').onclick=()=>$('#waDlg').close();
         const c=await makePassWith(SAMPLE,currentDesign());
         if(my!==seq)return;
         $('#pdPreview').src=c.toDataURL('image/png');
-      }catch(e){}
+      }catch(e){
+        if(my===seq)$('#pdStatus').textContent='Could not draw the preview: '+(e&&e.message||e);
+      }
     },80);
   }
   function fill(){
@@ -694,9 +704,10 @@ $('#waX').onclick=()=>$('#waDlg').close();
       if(!EV||EV.id!==ev)return;
       if(error){
         setPassDesign(null);writeInputs(null);
-        $('#pdStatus').textContent='Pass design is not set up yet. Run the pass-design.sql file in Supabase first.';
-        return;
+        problem='Pass design is not set up in Supabase yet ('+(error.message||'unknown error')+'). Run pass-design.sql in the Supabase SQL Editor. You can still try a graphic in this preview, but Save will not work until then.';
+        fill();return;
       }
+      problem='';
       row=data||null;
       setPassDesign(passDesignFromRow(row,SUPABASE_URL));
       writeInputs(row&&row.layout);
