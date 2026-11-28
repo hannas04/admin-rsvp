@@ -14,8 +14,8 @@ const DEFAULT_PASS_LAYOUT = {
   qrX: 50,            // horizontal centre of the QR box (50 = middle)
   qrY: 45,            // distance of the QR box from the top
   qrW: 50,            // width of the QR box
-  showName: true,  nameY: 38,      // guest name and how far down it sits
-  showGuests: true, guestsY: 42,   // "Admits 2 guests" line
+  showName: false, nameY: 38,
+  showGuests: false, guestsY: 42,
   showCode: true,                  // ticket code under the QR
   textColor: '#2a1620'
 };
@@ -99,18 +99,6 @@ async function drawDesignPass(r, d) {
   x.fillStyle = '#000';
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(bx + pad + j * cell, by + pad + i * cell, cell, cell);
 
-  if (L.showName) {
-    const nm = String(r.name).toUpperCase();
-    let px = Math.round(W * 0.055);
-    x.letterSpacing = '0px';
-    while (px > 14) { x.font = `700 ${px}px "Playfair Display", Georgia, serif`; if (x.measureText(nm).width < W * 0.84) break; px -= 2; }
-    T(nm, L.nameY / 100 * H, `700 ${px}px "Playfair Display", Georgia, serif`, '2px');
-  }
-  if (L.showGuests) {
-    const total = 1 + (r.plus_ones || 0);
-    T(total === 1 ? 'Admits 1 guest' : `Admits ${total} guests (guest + ${r.plus_ones})`, L.guestsY / 100 * H,
-      `500 ${Math.round(W * 0.028)}px Montserrat, sans-serif`, '1px');
-  }
   if (L.showCode) T(r.ticket_code, by + box + W * 0.05, `600 ${Math.round(W * 0.032)}px Montserrat, sans-serif`, '6px');
 
   if (d.guide) {                                // optional red outline (dashboard preview only)
@@ -146,9 +134,6 @@ function drawClassicPass(r) {
     fs -= 2;
   }
   T(nm, 390, `700 ${fs}px "Playfair Display", Georgia, serif`, '#8f1f4c', '2px');
-
-  const total = 1 + (r.plus_ones || 0);
-  T(total === 1 ? 'Admits 1 guest' : `Admits ${total} guests (guest + ${r.plus_ones})`, 440, '500 24px Montserrat, sans-serif', '#6b4a58', '1px');
 
   const q = qrcode(0, 'M'); q.addData(r.ticket_code); q.make();
   const n = q.getModuleCount(), cell = Math.floor(440 / n), size = cell * n, ox = (W - size) / 2, oy = 510;

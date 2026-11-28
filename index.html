@@ -146,7 +146,11 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
   .side .logo,.side .out{display:none}.nav{flex-direction:column;gap:2px;font-size:.54rem;justify-content:center;text-align:center;padding:.6em .2em;position:relative}
   .nav b{position:absolute;top:2px;right:6px;margin:0}.main{margin-left:0;padding-bottom:100px}
 }
-.pd-prev{display:block;width:min(360px,100%);margin:0 auto;border-radius:12px;border:1px solid var(--hair);background:#fff}
+.pd-preview-wrap{position:relative;width:min(360px,100%);margin:0 auto;touch-action:none}
+.pd-prev{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--hair);background:#fff}
+.pd-qr-handle{position:absolute;z-index:2;display:none;aspect-ratio:1;border:2px dashed #d6407a;border-radius:8px;transform:translateX(-50%);cursor:grab;touch-action:none;background:rgba(255,255,255,.06);box-shadow:0 0 0 1px rgba(255,255,255,.8);user-select:none}
+.pd-qr-handle:active{cursor:grabbing}
+.pd-qr-handle::after{content:"Drag QR";position:absolute;left:50%;top:-23px;transform:translateX(-50%);padding:2px 7px;background:#d6407a;color:#fff;border-radius:99px;font-size:9px;white-space:nowrap;letter-spacing:.04em}
 .pd-f{display:grid;gap:14px}.pd-f label{display:grid;gap:6px;font-size:.72rem;color:var(--soft)}
 .pd-h{font:500 .66rem var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--acc);margin-top:6px}
 .pd-f .rg{display:flex;align-items:center;gap:10px}.pd-f .rg input{flex:1;accent-color:var(--acc);min-width:0}
@@ -243,7 +247,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
       <div class="two">
         <div class="box">
           <h3>Preview (sample guest)</h3>
-          <img id="pdPreview" class="pd-prev" alt="Preview of the guest pass">
+          <div class="pd-preview-wrap" id="pdPreviewWrap"><img id="pdPreview" class="pd-prev" alt="Preview of the guest pass"><div id="pdQrHandle" class="pd-qr-handle" role="slider" aria-label="Drag to position QR code" tabindex="0"></div></div>
           <p class="muted" id="pdStatus" style="margin-top:14px;text-align:center"></p>
         </div>
         <div class="box">
@@ -252,18 +256,14 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
             <label>Pass graphic (PNG, JPG or WebP, up to 4 MB)
               <input class="in" id="pdFile" type="file" accept="image/png,image/jpeg,image/webp">
             </label>
-            <p class="muted">Leave a clear white or light area in the graphic for the QR code. Use the sliders to line it up.</p>
+            <p class="muted">Leave a clear white or light area in the graphic. Drag the QR box directly on the preview to position it, or use the controls.</p>
 
             <strong class="pd-h">QR code</strong>
             <label>Left / right<span class="rg"><input id="pdQrX" type="range" min="10" max="90" step="0.5" value="50"><output id="pdQrXV"></output></span></label>
             <label>Up / down<span class="rg"><input id="pdQrY" type="range" min="0" max="90" step="0.5" value="45"><output id="pdQrYV"></output></span></label>
             <label>Size<span class="rg"><input id="pdQrW" type="range" min="20" max="90" step="1" value="50"><output id="pdQrWV"></output></span></label>
 
-            <strong class="pd-h">Text on the pass</strong>
-            <label class="pd-chk"><input id="pdShowName" type="checkbox" checked> Guest name</label>
-            <label>Name position (up / down)<span class="rg"><input id="pdNameY" type="range" min="3" max="97" step="0.5" value="38"><output id="pdNameYV"></output></span></label>
-            <label class="pd-chk"><input id="pdShowGuests" type="checkbox" checked> "Admits ..." line</label>
-            <label>Position (up / down)<span class="rg"><input id="pdGuestsY" type="range" min="3" max="97" step="0.5" value="42"><output id="pdGuestsYV"></output></span></label>
+            <strong class="pd-h">Ticket code</strong>
             <label class="pd-chk"><input id="pdShowCode" type="checkbox" checked> Ticket code under the QR</label>
             <label>Text colour<input id="pdColor" type="color" value="#2a1620" style="width:64px;height:40px;padding:2px;border:1px solid var(--hair);border-radius:8px;background:var(--card)"></label>
             <label class="pd-chk"><input id="pdGuide" type="checkbox"> Show red outline around the QR (preview only)</label>
@@ -368,7 +368,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 <script src="dashboard-extras.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="pass.js?v=3"></script>
+<script src="pass.js?v=4"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.3/html2pdf.bundle.min.js"></script>
 <script>
@@ -642,27 +642,46 @@ $('#waX').onclick=()=>$('#waDlg').close();
   }
   const BUCKET='pass-designs';
   const SAMPLE={name:'Adaeze Okonkwo-Williams',plus_ones:2,ticket_code:'EL7K2M9Q'};
-  const ids=['QrX','QrY','QrW','NameY','GuestsY'];
+  const ids=['QrX','QrY','QrW'];
   let row=null,file=null,blobUrl=null,busy=false,seq=0,timer=null,problem='';
 
   const val=id=>$('#pd'+id);
   function readLayout(){
     return {
       qrX:+val('QrX').value,qrY:+val('QrY').value,qrW:+val('QrW').value,
-      showName:val('ShowName').checked,nameY:+val('NameY').value,
-      showGuests:val('ShowGuests').checked,guestsY:+val('GuestsY').value,
-      showCode:val('ShowCode').checked,textColor:val('Color').value
+      showName:false,showGuests:false,showCode:val('ShowCode').checked,textColor:val('Color').value
     };
   }
   function writeInputs(L){
     L=Object.assign({},DEFAULT_PASS_LAYOUT,L||{});
     val('QrX').value=L.qrX;val('QrY').value=L.qrY;val('QrW').value=L.qrW;
-    val('NameY').value=L.nameY;val('GuestsY').value=L.guestsY;
-    val('ShowName').checked=!!L.showName;val('ShowGuests').checked=!!L.showGuests;val('ShowCode').checked=!!L.showCode;
+    val('ShowCode').checked=!!L.showCode;
     val('Color').value=L.textColor||'#2a1620';
     showNumbers();
+    updateQrBounds();positionQrHandle();
   }
   function showNumbers(){ids.forEach(i=>{const o=$('#pd'+i+'V');if(o)o.textContent=val(i).value+'%'})}
+  function updateQrBounds(){
+    const img=$('#pdPreview'),width=Number(val('QrW').value)||50;
+    const xMin=width/2,xMax=100-width/2;
+    const reserve=width+($('#pdShowCode').checked?8.5:0);
+    const yMax=img.naturalWidth&&img.naturalHeight?Math.max(0,100-reserve*img.naturalWidth/img.naturalHeight):90;
+    val('QrX').min=xMin;val('QrX').max=xMax;val('QrY').min=0;val('QrY').max=yMax;
+    const oldX=Number(val('QrX').value),oldY=Number(val('QrY').value);
+    val('QrX').value=Math.min(xMax,Math.max(xMin,oldX));
+    val('QrY').value=Math.min(yMax,Math.max(0,oldY));
+    return oldX!==Number(val('QrX').value)||oldY!==Number(val('QrY').value);
+  }
+  function positionQrHandle(){
+    const handle=$('#pdQrHandle');
+    const design=!!blobUrl||!!(row&&row.template);
+    const adjusted=updateQrBounds();
+    handle.style.display=design?'block':'none';
+    handle.style.left=val('QrX').value+'%';
+    handle.style.top=val('QrY').value+'%';
+    handle.style.width=val('QrW').value+'%';
+    return adjusted;
+  }
   function currentDesign(){
     const src=blobUrl||(row&&row.template?passDesignFromRow(row,SUPABASE_URL).src:null);
     return src?{src,layout:readLayout(),guide:val('Guide').checked}:null;
@@ -671,8 +690,8 @@ $('#waX').onclick=()=>$('#waDlg').close();
     const el=$('#pdStatus');
     if(!EV){el.textContent='Select or create an event first.';return}
     if(problem){el.textContent=problem;$('#pdRemove').hidden=true;return}
-    if(file)el.textContent='New graphic chosen. Adjust the sliders, then press Save pass design.';
-    else if(row&&row.template)el.textContent='This event uses your uploaded graphic. Change the sliders and Save, or choose a new graphic.';
+    if(file)el.textContent='New graphic chosen. Drag the QR on the preview, then save the pass design.';
+    else if(row&&row.template)el.textContent='Drag the QR on the preview to reposition it. Save to apply the change.';
     else el.textContent='No graphic yet. The built-in pink pass is used. Choose a graphic to replace it.';
     $('#pdRemove').hidden=!(row&&row.template);
   }
@@ -683,7 +702,9 @@ $('#waX').onclick=()=>$('#waDlg').close();
       try{
         const c=await makePassWith(SAMPLE,currentDesign());
         if(my!==seq)return;
+        $('#pdPreview').onload=()=>{if(positionQrHandle())preview()};
         $('#pdPreview').src=c.toDataURL('image/png');
+        positionQrHandle();
       }catch(e){
         if(my===seq)$('#pdStatus').textContent='Could not draw the preview: '+(e&&e.message||e);
       }
@@ -726,7 +747,37 @@ $('#waX').onclick=()=>$('#waDlg').close();
     file=f;blobUrl=URL.createObjectURL(f);status();preview();
   });
   document.querySelectorAll('#v-design input[type=range],#v-design input[type=checkbox],#v-design input[type=color]').forEach(i=>
-    i.addEventListener('input',()=>{showNumbers();preview()}));
+    i.addEventListener('input',()=>{showNumbers();updateQrBounds();positionQrHandle();preview()}));
+
+  const qrHandle=$('#pdQrHandle'),previewWrap=$('#pdPreviewWrap');
+  let qrDrag=null;
+  qrHandle.addEventListener('pointerdown',e=>{
+    if(!blobUrl&&!(row&&row.template))return;
+    const rect=previewWrap.getBoundingClientRect();
+    qrDrag={pointerId:e.pointerId,rect,offsetX:e.clientX-(Number(val('QrX').value)/100*rect.width),
+      offsetY:e.clientY-(Number(val('QrY').value)/100*rect.height)};
+    qrHandle.setPointerCapture(e.pointerId);e.preventDefault();
+  });
+  qrHandle.addEventListener('pointermove',e=>{
+    if(!qrDrag||e.pointerId!==qrDrag.pointerId)return;
+    const rect=qrDrag.rect,width=Number(val('QrW').value)||50;
+    const xMin=width/2,xMax=100-width/2,reserve=width+($('#pdShowCode').checked?8.5:0);
+    const yMax=Math.max(0,100-reserve*rect.width/rect.height);
+    val('QrX').value=Math.round(Math.min(xMax,Math.max(xMin,(e.clientX-rect.left-qrDrag.offsetX)/rect.width*100))*2)/2;
+    val('QrY').value=Math.round(Math.min(yMax,Math.max(0,(e.clientY-rect.top-qrDrag.offsetY)/rect.height*100))*2)/2;
+    showNumbers();positionQrHandle();preview();
+  });
+  const stopQrDrag=e=>{if(qrDrag&&e.pointerId===qrDrag.pointerId)qrDrag=null};
+  qrHandle.addEventListener('pointerup',stopQrDrag);
+  qrHandle.addEventListener('pointercancel',stopQrDrag);
+  qrHandle.addEventListener('keydown',e=>{
+    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
+    e.preventDefault();const step=e.shiftKey?2:0.5;
+    const axis=e.key==='ArrowLeft'||e.key==='ArrowRight'?'QrX':'QrY';
+    const direction=e.key==='ArrowLeft'||e.key==='ArrowUp'?-1:1,input=val(axis);
+    input.value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+direction*step));
+    showNumbers();positionQrHandle();preview();
+  });
 
   $('#pdReset').onclick=()=>{writeInputs(DEFAULT_PASS_LAYOUT);preview()};
 
