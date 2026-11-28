@@ -4,6 +4,8 @@
    - wedding mode: groom side and bride side for guests and tables (names can be changed)
    - drag a guest onto a table, or use the "Seat at..." menu (works on phones)
    - auto-arrange, clear seating, export CSV
+   - NEW: first asks "Do you want seating for this event? Yes / No"; if yes, asks whether to set up the options (wedding sides) now or skip
+   - NEW: window.seatingReset() clears all tables + settings for the current event (used by "Start afresh")
    - the gate result also shows "Groom's side - Table 7" after a scan
    Needs seating.sql to be run in Supabase first.
 
@@ -20,6 +22,14 @@
   const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const note = t => { if (typeof toast === 'function') toast(t); };
   const same = (a, b) => String(a) === String(b);
+  const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+  const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+  /* per event, per browser: does this event use seating at all, and has the setup question been answered? */
+  const modeKey = () => 'seating-mode-v1-' + evId();
+  const setupKey = () => 'seating-setup-v1-' + evId();
+  const getMode = () => { const v = lsGet(modeKey()); return v === 'yes' || v === 'no' ? v : null; };
+  const getSetup = () => { const v = lsGet(setupKey()); return v === 'open' || v === 'skip' ? v : null; };
 
   /* ---------- styles ---------- */
   const st = document.createElement('style');
@@ -75,6 +85,12 @@
   .sb-c em{font-style:normal;color:var(--soft);font-size:.68rem}
   .sb-c button{width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.1);font-size:.8rem;line-height:1}
   .sb-empty{grid-column:1/-1;text-align:center;padding:40px;color:var(--soft);border:1px dashed var(--hair);border-radius:14px}
+  .sb-ask{text-align:center;padding:34px 22px;margin-bottom:14px}
+  .sb-ask h3{font:500 1.25rem var(--caps);letter-spacing:0;text-transform:none;color:var(--ink);margin-bottom:8px}
+  .sb-ask p{max-width:520px;margin:0 auto 18px}
+  .sb-askb{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+  .sb-ask.q{text-align:left;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;justify-content:space-between;padding:18px 20px;border-color:var(--acc)}
+  .sb-ask.q h3{font-size:1.05rem;margin:0 0 2px}.sb-ask.q p{margin:0;max-width:none}
   .gov .seat{font:700 clamp(1.4rem,7vw,2.2rem)/1.15 "Playfair Display",Georgia,serif;margin-top:4px}`;
   document.head.appendChild(st);
 
@@ -91,8 +107,13 @@
   sec.innerHTML = `
     <div class="bar"><h2>Seating</h2><div class="sb-chips" id="sbSum"></div></div>
     <div class="muted" id="sbErr" style="margin-bottom:14px;font-weight:600"></div>
+    <div class="box sb-ask" id="sbAsk" hidden></div>
     <div id="sbBody">
-      <div class="box sb-set">
+      <div class="box sb-ask q" id="sbSetupQ" hidden>
+        <div><h3>Set up the seating options first?</h3><p class="muted">Options = wedding mode (groom's side and bride's side, with their names). Choose Skip if you only need plain tables.</p></div>
+        <div class="sb-askb"><button class="btn btn-acc" type="button" data-sbsetup="open">Yes, open settings</button><button class="btn btn-line" type="button" data-sbsetup="skip">Skip for now</button></div>
+      </div>
+      <div class="box sb-set" id="sbSetBox">
         <label><input type="checkbox" id="sbWed"> This event is a wedding (groom and bride sides)</label>
         <span class="sb-labs" id="sbLabs">
           <label class="muted">Groom <input class="in" id="sbGL" maxlength="20" placeholder="Groom"></label>
@@ -106,6 +127,8 @@
         <button class="btn btn-line" type="button" id="sbAuto">Auto-arrange unseated</button>
         <button class="btn btn-line" type="button" id="sbClear">Clear seating</button>
         <button class="btn btn-line" type="button" id="sbCsv">Export CSV</button>
+        <button class="btn btn-line" type="button" id="sbSetBtn">Settings</button>
+        <button class="btn btn-line" type="button" id="sbOff">Turn seating off</button>
         <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sbCards"> Include printed cards</label>
         <span class="sb-labs" id="sbBatchW" hidden>
           <select class="in" id="sbBatch" style="width:auto" aria-label="Batch of cards"></select>
@@ -183,12 +206,14 @@
       S.err = ''; S.ready = true;
       S.settings = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
       S.tables = data.tables || [];
+      if (!getMode() && S.tables.length) lsSet(modeKey(), 'yes');   // tables already exist, so seating is clearly in use
     }
     renderSeating();
   }
 
   function openTab() {
-    if (!evId()) { $('#sbErr').textContent = 'Pick an event at the top first.'; $('#sbBody').hidden = true; return; }
+    if (!evId()) { $('#sbErr').textContent = 'Pick an event at the top first.'; $('#sbBody').hidden = true; $('#sbAsk').hidden = true; return; }
+    if (getMode() === 'no') { S.err = ''; renderSeating(); return; }      // seating is off: nothing to load
     fetchSeating();
   }
 
@@ -309,11 +334,39 @@
 
   function renderSeating() {
     if (sec.hidden) return;
+    const mode = getMode(), ask = $('#sbAsk');
+    ask.hidden = mode === 'yes';
+    if (mode !== 'yes') {                       // first question: seating or not?
+      ask.innerHTML = mode === 'no'
+        ? '<h3>Seating is off for this event</h3><p class="muted">Guests are admitted at the gate without table numbers. Any tables you already made stay saved.</p><div class="sb-askb"><button class="btn btn-acc" type="button" data-sbmode="yes">Turn seating on</button></div>'
+        : '<h3>Will you seat guests at tables for this event?</h3><p class="muted">Choose No to skip seating completely: nothing to set up, and the gate will not show table numbers. You can change your mind any time.</p><div class="sb-askb"><button class="btn btn-acc" type="button" data-sbmode="yes">Yes, set up seating</button><button class="btn btn-line" type="button" data-sbmode="no">No, skip seating</button></div>';
+      $('#sbErr').textContent = ''; $('#sbBody').hidden = true; $('#sbSum').innerHTML = '';
+      return;
+    }
     $('#sbErr').textContent = S.err;
     $('#sbBody').hidden = !!S.err || !S.ready;
     if (S.err || !S.ready) return;
+    const setup = getSetup();                    // second question: do the settings now, or skip?
+    $('#sbSetupQ').hidden = setup !== null;
+    $('#sbSetBox').hidden = setup !== 'open';
+    $('#sbSetBtn').textContent = setup === 'open' ? 'Hide settings' : 'Settings';
     renderSummary(); renderSettings(); renderBatchTools(); renderFilters(); renderGuests(); renderTables();
   }
+  function setMode(m) {
+    lsSet(modeKey(), m);
+    if (m === 'yes') fetchSeating(); else renderSeating();
+  }
+  sec.addEventListener('click', e => {
+    const m = e.target.closest('[data-sbmode]');
+    if (m) return setMode(m.dataset.sbmode);
+    const q = e.target.closest('[data-sbsetup]');
+    if (q) { lsSet(setupKey(), q.dataset.sbsetup); renderSeating(); }
+  });
+  $('#sbSetBtn').addEventListener('click', () => { lsSet(setupKey(), getSetup() === 'open' ? 'skip' : 'open'); renderSeating(); });
+  $('#sbOff').addEventListener('click', () => {
+    if (!confirm('Turn seating off for this event?\nYour tables stay saved. This only hides seating and stops the gate showing table numbers.')) return;
+    setMode('no');
+  });
 
   /* ---------- settings (wedding mode) ---------- */
   async function saveWedding() {
@@ -520,7 +573,7 @@
         rt = setTimeout(() => {      // wait until the Cards code has put the full guest list back
           if (sec.hidden) return;
           const id = evId();
-          if (id && S.eventId !== id) fetchSeating(); else renderSeating();
+          if (id && S.eventId !== id && getMode() !== 'no') fetchSeating(); else renderSeating();
         }, 0);
       };
     }
@@ -544,6 +597,7 @@
   let lastScan = '';
   async function showSeat(code) {
     if (!/^[A-Z0-9]{6,20}$/.test(code)) return;
+    if (getMode() === 'no') return;              // seating is switched off for this event
     try {
       const { data } = await sb.rpc('guest_seat', { p_code: code });
       if (!data || (!data.table && !data.side)) return;
@@ -558,6 +612,27 @@
       if (r && !r.textContent.includes(txt)) r.textContent += ' \u2014 ' + txt;
     } catch (e) { /* the gate must never break because of this */ }
   }
+  /* used by "Start afresh": delete every table of the current event, reset wedding mode, forget the Yes/No answers */
+  window.seatingReset = async function () {
+    const id = evId();
+    let n = 0;
+    if (id) {
+      try {
+        const { data, error } = await sb.rpc('seating_load', { p_event: id });
+        if (!error && data) {
+          for (const t of (data.tables || [])) {
+            const r = await sb.rpc('seating_delete_table', { p_event: id, p_id: t.id });
+            if (!r.error) n++;
+          }
+          await sb.rpc('seating_set_wedding', { p_event: id, p_wedding: false, p_groom: 'Groom', p_bride: 'Bride' });
+        }
+      } catch (e) { /* best effort */ }
+      lsDel(modeKey()); lsDel(setupKey());
+    }
+    S.tables = []; S.eventId = null; S.ready = false;
+    renderSeating();
+    return { tables: n };
+  };
   // works whether this file loads before or after the main script
   if (typeof render === 'function') hook(); else document.addEventListener('DOMContentLoaded', hook);
 })();
