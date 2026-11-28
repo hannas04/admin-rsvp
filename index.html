@@ -148,9 +148,14 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 }
 .pd-preview-wrap{position:relative;width:min(360px,100%);margin:0 auto;touch-action:none}
 .pd-prev{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--hair);background:#fff}
-.pd-qr-handle{position:absolute;z-index:2;display:none;aspect-ratio:1;border:2px dashed #d6407a;border-radius:8px;transform:translateX(-50%);cursor:grab;touch-action:none;background:rgba(255,255,255,.06);box-shadow:0 0 0 1px rgba(255,255,255,.8);user-select:none}
+.pd-qr-handle{position:absolute;z-index:2;display:none;aspect-ratio:1;border:2px solid #d6407a;border-radius:4px;transform:translateX(-50%);cursor:move;touch-action:none;background:rgba(255,255,255,.08);box-shadow:0 0 0 1px rgba(255,255,255,.9);user-select:none}
 .pd-qr-handle:active{cursor:grabbing}
 .pd-qr-handle::after{content:"Drag QR";position:absolute;left:50%;top:-23px;transform:translateX(-50%);padding:2px 7px;background:#d6407a;color:#fff;border-radius:99px;font-size:9px;white-space:nowrap;letter-spacing:.04em}
+.pd-qr-grip{position:absolute;width:14px;height:14px;border:2px solid #fff;border-radius:4px;background:#d6407a;box-shadow:0 1px 5px #442234;touch-action:none}
+.pd-qr-grip[data-resize="nw"]{left:-8px;top:-8px;cursor:nwse-resize}
+.pd-qr-grip[data-resize="ne"]{right:-8px;top:-8px;cursor:nesw-resize}
+.pd-qr-grip[data-resize="sw"]{left:-8px;bottom:-8px;cursor:nesw-resize}
+.pd-qr-grip[data-resize="se"]{right:-8px;bottom:-8px;cursor:nwse-resize}
 .pd-f{display:grid;gap:14px}.pd-f label{display:grid;gap:6px;font-size:.72rem;color:var(--soft)}
 .pd-h{font:500 .66rem var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--acc);margin-top:6px}
 .pd-f .rg{display:flex;align-items:center;gap:10px}.pd-f .rg input{flex:1;accent-color:var(--acc);min-width:0}
@@ -247,7 +252,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
       <div class="two">
         <div class="box">
           <h3>Preview (sample guest)</h3>
-          <div class="pd-preview-wrap" id="pdPreviewWrap"><img id="pdPreview" class="pd-prev" alt="Preview of the guest pass"><div id="pdQrHandle" class="pd-qr-handle" role="slider" aria-label="Drag to position QR code" tabindex="0"></div></div>
+          <div class="pd-preview-wrap" id="pdPreviewWrap"><img id="pdPreview" class="pd-prev" alt="Preview of the guest pass"><div id="pdQrHandle" class="pd-qr-handle" role="slider" aria-label="Drag to position QR code; use the corner handles to resize" tabindex="0"><span class="pd-qr-grip" data-resize="nw" aria-hidden="true"></span><span class="pd-qr-grip" data-resize="ne" aria-hidden="true"></span><span class="pd-qr-grip" data-resize="sw" aria-hidden="true"></span><span class="pd-qr-grip" data-resize="se" aria-hidden="true"></span></div></div>
           <p class="muted" id="pdStatus" style="margin-top:14px;text-align:center"></p>
         </div>
         <div class="box">
@@ -256,12 +261,12 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
             <label>Pass graphic (PNG, JPG or WebP, up to 4 MB)
               <input class="in" id="pdFile" type="file" accept="image/png,image/jpeg,image/webp">
             </label>
-            <p class="muted">Leave a clear white or light area in the graphic. Drag the QR box directly on the preview to position it, or use the controls.</p>
+            <p class="muted">Drag the QR box to position it. Drag a corner handle to resize, or use the controls. Keep the QR on a clear, light area.</p>
 
             <strong class="pd-h">QR code</strong>
             <label>Left / right<span class="rg"><input id="pdQrX" type="range" min="10" max="90" step="0.5" value="50"><output id="pdQrXV"></output></span></label>
             <label>Up / down<span class="rg"><input id="pdQrY" type="range" min="0" max="90" step="0.5" value="45"><output id="pdQrYV"></output></span></label>
-            <label>Size<span class="rg"><input id="pdQrW" type="range" min="20" max="90" step="1" value="50"><output id="pdQrWV"></output></span></label>
+            <label>Size<span class="rg"><input id="pdQrW" type="range" min="15" max="90" step="0.5" value="50"><output id="pdQrWV"></output></span></label>
 
             <strong class="pd-h">Ticket code</strong>
             <label class="pd-chk"><input id="pdShowCode" type="checkbox" checked> Ticket code under the QR</label>
@@ -663,6 +668,7 @@ $('#waX').onclick=()=>$('#waDlg').close();
   function showNumbers(){ids.forEach(i=>{const o=$('#pd'+i+'V');if(o)o.textContent=val(i).value+'%'})}
   function updateQrBounds(){
     const img=$('#pdPreview'),width=Number(val('QrW').value)||50;
+    val('QrW').min=15;val('QrW').max=90;
     const xMin=width/2,xMax=100-width/2;
     const reserve=width+($('#pdShowCode').checked?8.5:0);
     const yMax=img.naturalWidth&&img.naturalHeight?Math.max(0,100-reserve*img.naturalWidth/img.naturalHeight):90;
@@ -754,22 +760,44 @@ $('#waX').onclick=()=>$('#waDlg').close();
   qrHandle.addEventListener('pointerdown',e=>{
     if(!blobUrl&&!(row&&row.template))return;
     const rect=previewWrap.getBoundingClientRect();
-    qrDrag={pointerId:e.pointerId,rect,offsetX:e.clientX-(Number(val('QrX').value)/100*rect.width),
+    const grip=e.target.closest('[data-resize]');
+    qrDrag={pointerId:e.pointerId,rect,mode:grip?'resize':'move',direction:grip&&grip.dataset.resize,
+      startX:e.clientX,startY:e.clientY,startQrX:Number(val('QrX').value),startQrY:Number(val('QrY').value),startWidth:Number(val('QrW').value),
+      offsetX:e.clientX-(Number(val('QrX').value)/100*rect.width),
       offsetY:e.clientY-(Number(val('QrY').value)/100*rect.height)};
     qrHandle.setPointerCapture(e.pointerId);e.preventDefault();
   });
   qrHandle.addEventListener('pointermove',e=>{
     if(!qrDrag||e.pointerId!==qrDrag.pointerId)return;
-    const rect=qrDrag.rect,width=Number(val('QrW').value)||50;
-    const xMin=width/2,xMax=100-width/2,reserve=width+($('#pdShowCode').checked?8.5:0);
-    const yMax=Math.max(0,100-reserve*rect.width/rect.height);
-    val('QrX').value=Math.round(Math.min(xMax,Math.max(xMin,(e.clientX-rect.left-qrDrag.offsetX)/rect.width*100))*2)/2;
-    val('QrY').value=Math.round(Math.min(yMax,Math.max(0,(e.clientY-rect.top-qrDrag.offsetY)/rect.height*100))*2)/2;
-    showNumbers();positionQrHandle();preview();
+    const rect=qrDrag.rect;
+    if(qrDrag.mode==='resize'){
+      const direction=qrDrag.direction,dx=(e.clientX-qrDrag.startX)/rect.width*100;
+      const dy=(e.clientY-qrDrag.startY)/rect.height*100*rect.height/rect.width;
+      const changes=[];
+      if(direction.includes('e'))changes.push(dx);
+      if(direction.includes('w'))changes.push(-dx);
+      if(direction.includes('s'))changes.push(dy);
+      if(direction.includes('n'))changes.push(-dy);
+      const delta=changes.reduce((sum,value)=>sum+value,0)/changes.length;
+      const width=Math.min(90,Math.max(15,qrDrag.startWidth+delta));
+      val('QrW').value=width;
+      val('QrX').value=qrDrag.startQrX+(direction.includes('w')?(qrDrag.startWidth-width)/2:direction.includes('e')?(width-qrDrag.startWidth)/2:0);
+      val('QrY').value=qrDrag.startQrY+(direction.includes('n')?(qrDrag.startWidth-width)*rect.width/(rect.height*2):0);
+    }else{
+      const width=Number(val('QrW').value)||50;
+      val('QrX').value=(e.clientX-rect.left-qrDrag.offsetX)/rect.width*100;
+      val('QrY').value=(e.clientY-rect.top-qrDrag.offsetY)/rect.height*100;
+      const xMin=width/2,xMax=100-width/2,reserve=width+($('#pdShowCode').checked?8.5:0);
+      const yMax=Math.max(0,100-reserve*rect.width/rect.height);
+      val('QrX').value=Math.min(xMax,Math.max(xMin,Number(val('QrX').value)));
+      val('QrY').value=Math.min(yMax,Math.max(0,Number(val('QrY').value)));
+    }
+    positionQrHandle();showNumbers();preview();
   });
   const stopQrDrag=e=>{if(qrDrag&&e.pointerId===qrDrag.pointerId)qrDrag=null};
   qrHandle.addEventListener('pointerup',stopQrDrag);
   qrHandle.addEventListener('pointercancel',stopQrDrag);
+  qrHandle.addEventListener('lostpointercapture',stopQrDrag);
   qrHandle.addEventListener('keydown',e=>{
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
     e.preventDefault();const step=e.shiftKey?2:0.5;
