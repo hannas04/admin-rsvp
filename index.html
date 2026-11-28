@@ -146,6 +146,13 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
   .side .logo,.side .out{display:none}.nav{flex-direction:column;gap:2px;font-size:.54rem;justify-content:center;text-align:center;padding:.6em .2em;position:relative}
   .nav b{position:absolute;top:2px;right:6px;margin:0}.main{margin-left:0;padding-bottom:100px}
 }
+.pd-prev{display:block;width:min(360px,100%);margin:0 auto;border-radius:12px;border:1px solid var(--hair);background:#fff}
+.pd-f{display:grid;gap:14px}.pd-f label{display:grid;gap:6px;font-size:.72rem;color:var(--soft)}
+.pd-h{font:500 .66rem var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--acc);margin-top:6px}
+.pd-f .rg{display:flex;align-items:center;gap:10px}.pd-f .rg input{flex:1;accent-color:var(--acc);min-width:0}
+.pd-f .rg output{min-width:3.4em;text-align:right;color:var(--ink);font-weight:600}
+.pd-f .pd-chk{display:flex;align-items:center;gap:8px}.pd-f .pd-chk input{width:18px;height:18px;accent-color:var(--acc)}
+.pd-btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
 </style>
 </head>
 <body>
@@ -168,6 +175,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
     <button class="nav" data-v="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></svg>Orders <b id="nO">0</b></button>
     <button class="nav" data-v="gate"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>Gate <b id="nG">0</b></button>
     <button class="nav" data-v="invoices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v16l-4-2-4 2-4-2-4 2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h8M8 16h4"/></svg>Invoices</button>
+    <button class="nav" data-v="design"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>Pass design</button>
     <button class="nav out" id="out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3"/><path d="M13 3h7a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-7"/></svg>Sign out</button>
   </aside>
   <main class="main">
@@ -228,6 +236,46 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
         <div class="invoice-tip">Planner details and saved invoices are kept separately for each event on this browser. Add your logo and bank details once, then reuse them on every invoice.</div>
       </div>
       <div class="tw"><table class="inv-table"><thead><tr><th>Invoice</th><th>Client</th><th>Issued</th><th>Due</th><th>Total</th><th></th></tr></thead><tbody id="invoiceRows"></tbody></table></div>
+    </section>
+
+    <section id="v-design" hidden>
+      <div class="bar"><div><h2>Pass design</h2><span class="muted" id="pdEvent"></span></div></div>
+      <div class="two">
+        <div class="box">
+          <h3>Preview (sample guest)</h3>
+          <img id="pdPreview" class="pd-prev" alt="Preview of the guest pass">
+          <p class="muted" id="pdStatus" style="margin-top:14px;text-align:center"></p>
+        </div>
+        <div class="box">
+          <h3>Settings</h3>
+          <div class="pd-f">
+            <label>Pass graphic (PNG, JPG or WebP, up to 4 MB)
+              <input class="in" id="pdFile" type="file" accept="image/png,image/jpeg,image/webp">
+            </label>
+            <p class="muted">Leave a clear white or light area in the graphic for the QR code. Use the sliders to line it up.</p>
+
+            <strong class="pd-h">QR code</strong>
+            <label>Left / right<span class="rg"><input id="pdQrX" type="range" min="10" max="90" step="0.5" value="50"><output id="pdQrXV"></output></span></label>
+            <label>Up / down<span class="rg"><input id="pdQrY" type="range" min="0" max="90" step="0.5" value="45"><output id="pdQrYV"></output></span></label>
+            <label>Size<span class="rg"><input id="pdQrW" type="range" min="20" max="90" step="1" value="50"><output id="pdQrWV"></output></span></label>
+
+            <strong class="pd-h">Text on the pass</strong>
+            <label class="pd-chk"><input id="pdShowName" type="checkbox" checked> Guest name</label>
+            <label>Name position (up / down)<span class="rg"><input id="pdNameY" type="range" min="3" max="97" step="0.5" value="38"><output id="pdNameYV"></output></span></label>
+            <label class="pd-chk"><input id="pdShowGuests" type="checkbox" checked> "Admits ..." line</label>
+            <label>Position (up / down)<span class="rg"><input id="pdGuestsY" type="range" min="3" max="97" step="0.5" value="42"><output id="pdGuestsYV"></output></span></label>
+            <label class="pd-chk"><input id="pdShowCode" type="checkbox" checked> Ticket code under the QR</label>
+            <label>Text colour<input id="pdColor" type="color" value="#2a1620" style="width:64px;height:40px;padding:2px;border:1px solid var(--hair);border-radius:8px;background:var(--card)"></label>
+            <label class="pd-chk"><input id="pdGuide" type="checkbox"> Show red outline around the QR (preview only)</label>
+
+            <div class="pd-btns">
+              <button class="btn btn-acc" id="pdSave" type="button">Save pass design</button>
+              <button class="btn btn-line" id="pdReset" type="button">Reset positions</button>
+              <button class="btn btn-line" id="pdRemove" type="button" hidden>Remove graphic</button>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
   </main>
@@ -392,7 +440,7 @@ async function load(quiet){
 
 /* ---------- events ---------- */
 function applyEvent(){
-  if(!EV){$('#evInfo').textContent='No event yet. Click + New event.';$('#invoiceEventLabel').textContent='Select an event to manage invoices.';$('#invoiceRows').innerHTML='<tr><td colspan="6" class="empty">Create or select an event to manage invoices.</td></tr>';return}
+  if(!EV){window.loadPassDesign&&window.loadPassDesign();$('#evInfo').textContent='No event yet. Click + New event.';$('#invoiceEventLabel').textContent='Select an event to manage invoices.';$('#invoiceRows').innerHTML='<tr><td colspan="6" class="empty">Create or select an event to manage invoices.</td></tr>';return}
   const d=new Date(EV.event_date);
   Object.assign(EVENT,{
     couple:EV.title,
@@ -404,6 +452,7 @@ function applyEvent(){
   $('.side .logo').firstChild.textContent=EV.title;
   $('#evInfo').textContent='Data is deleted on '+D(EV.delete_after);
   renderInvoices();
+  window.loadPassDesign&&window.loadPassDesign();
 }
 function fillEvents(){
   EV=EVS.find(e=>e.id===LS.get('evId'))||EVS[0]||null;
@@ -484,7 +533,7 @@ function tableO(){const l=fO();$('#tO').innerHTML=l.length?l.map(o=>`<tr><td cla
 
 $$('.nav[data-v]').forEach(b=>b.onclick=()=>{
   $$('.nav').forEach(x=>x.classList.toggle('on',x===b));
-  ['overview','rsvps','orders','gate','invoices'].forEach(v=>$('#v-'+v).hidden=v!==b.dataset.v);
+  ['overview','rsvps','orders','gate','invoices','design'].forEach(v=>$('#v-'+v).hidden=v!==b.dataset.v);
   if(b.dataset.v!=='gate')stopCam();
 });
 
@@ -581,6 +630,133 @@ $('#passShare').onclick=async()=>{
 };
 $('#waDlg').addEventListener('close',()=>{passRequest++});
 $('#waX').onclick=()=>$('#waDlg').close();
+
+/* ---------- Pass design: your graphic + QR position, saved per event ---------- */
+(function(){
+  const BUCKET='pass-designs';
+  const SAMPLE={name:'Adaeze Okonkwo-Williams',plus_ones:2,ticket_code:'EL7K2M9Q'};
+  const ids=['QrX','QrY','QrW','NameY','GuestsY'];
+  let row=null,file=null,blobUrl=null,busy=false,seq=0,timer=null;
+
+  const val=id=>$('#pd'+id);
+  function readLayout(){
+    return {
+      qrX:+val('QrX').value,qrY:+val('QrY').value,qrW:+val('QrW').value,
+      showName:val('ShowName').checked,nameY:+val('NameY').value,
+      showGuests:val('ShowGuests').checked,guestsY:+val('GuestsY').value,
+      showCode:val('ShowCode').checked,textColor:val('Color').value
+    };
+  }
+  function writeInputs(L){
+    L=Object.assign({},DEFAULT_PASS_LAYOUT,L||{});
+    val('QrX').value=L.qrX;val('QrY').value=L.qrY;val('QrW').value=L.qrW;
+    val('NameY').value=L.nameY;val('GuestsY').value=L.guestsY;
+    val('ShowName').checked=!!L.showName;val('ShowGuests').checked=!!L.showGuests;val('ShowCode').checked=!!L.showCode;
+    val('Color').value=L.textColor||'#2a1620';
+    showNumbers();
+  }
+  function showNumbers(){ids.forEach(i=>{const o=$('#pd'+i+'V');if(o)o.textContent=val(i).value+'%'})}
+  function currentDesign(){
+    const src=blobUrl||(row&&row.template?passDesignFromRow(row,SUPABASE_URL).src:null);
+    return src?{src,layout:readLayout(),guide:val('Guide').checked}:null;
+  }
+  function status(){
+    const el=$('#pdStatus');
+    if(!EV){el.textContent='Select or create an event first.';return}
+    if(file)el.textContent='New graphic chosen. Adjust the sliders, then press Save pass design.';
+    else if(row&&row.template)el.textContent='This event uses your uploaded graphic. Change the sliders and Save, or choose a new graphic.';
+    else el.textContent='No graphic yet. The built-in pink pass is used. Choose a graphic to replace it.';
+    $('#pdRemove').hidden=!(row&&row.template);
+  }
+  function preview(){
+    clearTimeout(timer);
+    timer=setTimeout(async()=>{
+      const my=++seq;
+      try{
+        const c=await makePassWith(SAMPLE,currentDesign());
+        if(my!==seq)return;
+        $('#pdPreview').src=c.toDataURL('image/png');
+      }catch(e){}
+    },80);
+  }
+  function fill(){
+    $('#pdEvent').textContent=EV?'For '+EV.title:'';
+    status();preview();
+  }
+
+  async function load(){
+    const ev=EV&&EV.id;
+    row=null;file=null;if(blobUrl){URL.revokeObjectURL(blobUrl);blobUrl=null}
+    $('#pdFile').value='';
+    if(!ev){setPassDesign(null);setPassReady(null);writeInputs(null);fill();return}
+    const job=(async()=>{
+      const {data,error}=await sb.from('pass_designs').select('template,layout').eq('event_id',ev).maybeSingle();
+      if(!EV||EV.id!==ev)return;
+      if(error){
+        setPassDesign(null);writeInputs(null);
+        $('#pdStatus').textContent='Pass design is not set up yet. Run the pass-design.sql file in Supabase first.';
+        return;
+      }
+      row=data||null;
+      setPassDesign(passDesignFromRow(row,SUPABASE_URL));
+      writeInputs(row&&row.layout);
+      fill();
+    })();
+    setPassReady(job.catch(()=>{}));
+    await job.catch(()=>{});
+  }
+  window.loadPassDesign=load;
+
+  $('#pdFile').addEventListener('change',e=>{
+    const f=e.target.files[0];if(!f)return;
+    if(!/^image\/(png|jpeg|webp)$/.test(f.type)){toast('Please choose a PNG, JPG or WebP image');e.target.value='';return}
+    if(f.size>4*1024*1024){toast('That file is over 4 MB. Please use a smaller one');e.target.value='';return}
+    if(blobUrl)URL.revokeObjectURL(blobUrl);
+    file=f;blobUrl=URL.createObjectURL(f);status();preview();
+  });
+  document.querySelectorAll('#v-design input[type=range],#v-design input[type=checkbox],#v-design input[type=color]').forEach(i=>
+    i.addEventListener('input',()=>{showNumbers();preview()}));
+
+  $('#pdReset').onclick=()=>{writeInputs(DEFAULT_PASS_LAYOUT);preview()};
+
+  $('#pdSave').onclick=async()=>{
+    if(busy)return;
+    if(!EV)return toast('Select an event first');
+    if(!file&&!(row&&row.template))return toast('Choose a graphic first');
+    busy=true;$('#pdSave').disabled=true;$('#pdSave').textContent='Saving…';
+    try{
+      let path=row&&row.template,oldPath=null;
+      if(file){
+        const ext=file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg';
+        const newPath=`${EV.id}/design-${Date.now()}.${ext}`;
+        const up=await sb.storage.from(BUCKET).upload(newPath,file,{contentType:file.type,cacheControl:'3600',upsert:false});
+        if(up.error)throw up.error;
+        oldPath=path;path=newPath;
+      }
+      const L=readLayout();
+      const {data,error}=await sb.from('pass_designs')
+        .upsert({event_id:EV.id,template:path,layout:L,updated_at:new Date().toISOString()},{onConflict:'event_id'})
+        .select('template,layout').single();
+      if(error)throw error;
+      row=data;file=null;if(blobUrl){URL.revokeObjectURL(blobUrl);blobUrl=null}
+      $('#pdFile').value='';
+      setPassDesign(passDesignFromRow(row,SUPABASE_URL));
+      if(oldPath&&oldPath!==path)sb.storage.from(BUCKET).remove([oldPath]).catch(()=>{});
+      fill();toast('Pass design saved');
+    }catch(e){
+      toast('Could not save: '+(e.message||'check your connection'));
+    }finally{busy=false;$('#pdSave').disabled=false;$('#pdSave').textContent='Save pass design'}
+  };
+
+  $('#pdRemove').onclick=async()=>{
+    if(!EV||!row||!confirm('Remove the graphic? Passes go back to the built-in pink design.'))return;
+    const old=row.template;
+    const {error}=await sb.from('pass_designs').delete().eq('event_id',EV.id);
+    if(error)return toast('Could not remove it');
+    sb.storage.from(BUCKET).remove([old]).catch(()=>{});
+    row=null;setPassDesign(null);writeInputs(null);fill();toast('Graphic removed');
+  };
+})();
 
 /* ---------- GATE SCANNER ---------- */
 let stream=null,scanning=false,busy=false,lastCode='',lastAt=0,lastChecked=null,cameraRequest=0;
