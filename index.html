@@ -195,6 +195,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
   <select class="in" id="evSel" aria-label="Event"></select>
   <button class="btn btn-line btn-sm" id="evNew" type="button" hidden>+ New event</button>
   <button class="btn btn-line btn-sm" id="evDel" type="button" hidden>Delete event</button>
+  <button class="btn btn-line btn-sm" id="evAso" type="button" hidden title="Show or hide Aso Ebi (orders) for this event">Aso Ebi: ON</button>
   <span class="muted" id="evInfo"></span>
 </div>
     <section id="v-overview">
@@ -372,11 +373,11 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 </dialog>
 
 <div class="toast" id="toast"></div>
-<script src="seating-module.js?v=6"></script>
-<script src="dashboard-extras.js?v=6"></script>
+<script src="seating-module.js?v=7"></script>
+<script src="dashboard-extras.js?v=7"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script>window.jsQR=window.jsQR||(window.__jsqrStub=function(){return null})</script>
-<script src="pass.js?v=6"></script>
+<script src="pass.js?v=7"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== CONFIG — paste from Supabase → Project Settings → API ===== */
@@ -410,6 +411,22 @@ $('#out').onclick=async()=>{if(chan)sb.removeChannel(chan);snapClear();await sb.
 /* ---------- saved copy of the guest list (so the gate can start with NO internet) ---------- */
 const SNAP_EVS='gate-evs-v1',snapKey=id=>'gate-snap-v1-'+id,snapTimeKey=id=>'gate-snap-time-'+id;
 const isNetErr=e=>!!e&&(e.name==='AbortError'||/fetch|network|abort|load failed|timed? ?out|offline/i.test(String(e.message||e)));
+function asoOn(){return !EV||EV.aso_ebi!==false}
+async function loadFlags(){
+  try{
+    const {data,error}=await sb.from('events').select('id,aso_ebi');
+    if(error||!data)return;                       // column not created yet: Aso Ebi stays ON
+    const m=new Map(data.map(r=>[String(r.id),r.aso_ebi]));
+    EVS.forEach(e=>{if(m.has(String(e.id)))e.aso_ebi=m.get(String(e.id))});
+  }catch(e){}
+}
+function applyAso(){
+  const on=asoOn();
+  const nav=$('.nav[data-v="orders"]');if(nav)nav.hidden=!on;
+  const b=$('#evAso');if(b){b.hidden=!SUPER||!EV;b.textContent='Aso Ebi: '+(on?'ON':'OFF')}
+  if(!on&&!$('#v-orders').hidden){const o=$('.nav[data-v="overview"]');if(o)o.click()}
+  if(typeof window.paintAlerts==='function')window.paintAlerts();
+}
 function snapSave(){
   try{
     if(!EV||OFFLINE)return;
@@ -417,7 +434,7 @@ function snapSave(){
       checked_in:!!r.checked_in,checked_in_at:r.checked_in_at||null,source:r.source||null,batch_label:r.batch_label||null,created_at:r.created_at}));
     LS.set(snapKey(EV.id),JSON.stringify(rows));
     LS.set(snapTimeKey(EV.id),String(Date.now()));
-    LS.set(SNAP_EVS,JSON.stringify(EVS.map(e=>({id:e.id,title:e.title,slug:e.slug,event_date:e.event_date,place:e.place,planner:e.planner,delete_after:e.delete_after}))));
+    LS.set(SNAP_EVS,JSON.stringify(EVS.map(e=>({id:e.id,title:e.title,slug:e.slug,event_date:e.event_date,place:e.place,planner:e.planner,delete_after:e.delete_after,aso_ebi:e.aso_ebi}))));
   }catch(e){}
 }
 function snapClear(){
@@ -456,6 +473,7 @@ async function boot(){
     const [m,s]=await Promise.all([sb.rpc('my_events'),sb.rpc('is_admin')]);
     if(m.error&&isNetErr(m.error)&&offlineBoot())return;
     SUPER=!!s.data;EVS=m.data||[];
+    await loadFlags();
     if(m.error||(!EVS.length&&!SUPER)){await sb.auth.signOut();$('#lmsg').textContent='This account has no event access.';return}
     $('#login').style.display='none';$('#app').style.display='block';
     $('#evNew').hidden=!SUPER;$('#evDel').hidden=!SUPER;
@@ -504,6 +522,7 @@ function applyEvent(){
   });
   $('.side .logo').firstChild.textContent=EV.title;
   $('#evInfo').textContent='Data is deleted on '+D(EV.delete_after);
+  applyAso();
   renderInvoices();
   window.loadPassDesign&&window.loadPassDesign();
 }
@@ -530,6 +549,14 @@ function onLive(p){
   }
   clearTimeout(onLive.t);onLive.t=setTimeout(()=>load(true),1500);
 }
+$('#evAso').onclick=async()=>{
+  if(!EV)return;
+  const next=!asoOn();
+  if(!next&&!confirm('Turn Aso Ebi OFF for "'+EV.title+'"?\nThe Orders tab and order figures disappear from this dashboard. Existing orders are kept. Your public site must also hide its Aso Ebi section.'))return;
+  const {error}=await sb.from('events').update({aso_ebi:next}).eq('id',EV.id);
+  if(error)return toast(/aso_ebi|column/i.test(error.message)?'Run aso-ebi.sql in Supabase first':'Could not change: '+error.message);
+  EV.aso_ebi=next;applyAso();render();toast('Aso Ebi is now '+(next?'ON':'OFF'));
+};
 $('#evNew').onclick=()=>$('#evDlg').showModal();
 $('#evX').onclick=()=>$('#evDlg').close();
 $('#evForm').addEventListener('submit',async e=>{
@@ -563,10 +590,10 @@ function render(){
     ['Expected guests',head,`${att.length} attending + ${head-att.length} plus-ones`,1],['Declined',guests.filter(r=>r.status==='declining').length,'respectfully declining'],
     ['Revenue',N(rev),`${paid.length} paid orders`,1],['Yards sold',men+women,`${men} men · ${women} women`],
     ['Awaiting payment',O.filter(o=>o.payment_status==='pending').length,'pending orders'],['To deliver',paid.filter(o=>!['delivered','cancelled'].includes(o.order_status)).length,'paid, not delivered']
-  ].map(([t,v,s,h])=>`<div class="c${h?' hl':''}"><small>${t}</small><b>${esc(v)}</b><span>${esc(s)}</span></div>`).join('');
+  ].filter((_,i)=>asoOn()||i<2).map(([t,v,s,h])=>`<div class="c${h?' hl':''}"><small>${t}</small><b>${esc(v)}</b><span>${esc(s)}</span></div>`).join('');
   const days=[...Array(14)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-13+i);return d.toDateString()}),cnt=days.map(d=>guests.filter(r=>new Date(r.created_at).toDateString()===d).length),mx=Math.max(1,...cnt);
   $('#chart').innerHTML=cnt.map((c,i)=>`<div title="${esc(days[i])}"><span>${c||''}</span><i style="height:${c/mx*100}%"></i><span>${new Date(days[i]).getDate()}</span></div>`).join('');
-  const feed=[...guests.map(r=>({t:r.created_at,x:`<b>${esc(r.name)}</b> ${r.status==='attending'?'will attend':'declined'}${r.plus_ones?` (+${r.plus_ones})`:''}`})),...O.map(o=>({t:o.created_at,x:`<b>${esc(o.name)}</b> ordered ${yd(o)} yards · ${N(o.total)}`}))].sort((a,b)=>new Date(b.t)-new Date(a.t)).slice(0,7);
+  const feed=[...guests.map(r=>({t:r.created_at,x:`<b>${esc(r.name)}</b> ${r.status==='attending'?'will attend':'declined'}${r.plus_ones?` (+${r.plus_ones})`:''}`})),...(asoOn()?O:[]).map(o=>({t:o.created_at,x:`<b>${esc(o.name)}</b> ordered ${yd(o)} yards · ${N(o.total)}`}))].sort((a,b)=>new Date(b.t)-new Date(a.t)).slice(0,7);
   $('#act').innerHTML=feed.length?feed.map(f=>`<li><em></em><div>${f.x}<small>${ago(f.t)}</small></div></li>`).join(''):'<li class="muted">Nothing yet.</li>';
   tableR();tableO();gateStats();
 }
@@ -1251,9 +1278,9 @@ $('#invoiceDownload').onclick=async()=>{
 boot();
 
 </script>
-<script src="cards-module.js?v=6"></script>
-<script src="gate-overlay.js?v=6"></script>
-<script src="whatsapp-send.js?v=6"></script>
-<script src="admin-fixes.js?v=6"></script>
+<script src="cards-module.js?v=7"></script>
+<script src="gate-overlay.js?v=7"></script>
+<script src="whatsapp-send.js?v=7"></script>
+<script src="admin-fixes.js?v=7"></script>
 </body>
 </html>

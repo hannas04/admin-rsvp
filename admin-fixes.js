@@ -1,6 +1,6 @@
 /* admin-fixes.js
    Load this LAST in index.html (after whatsapp-send.js):
-       <script src="admin-fixes.js?v=6"></script>
+       <script src="admin-fixes.js?v=7"></script>
 
    What it does
    1. Loads the PDF tool and the QR-camera tool only when they are first needed (faster start).
@@ -360,7 +360,7 @@
       navigator.serviceWorker.ready.then(r => { if (r.active) r.active.postMessage({ type: 'precache', urls }); }).catch(() => {});
     };
     window.__gatePrecache = send;
-    navigator.serviceWorker.register('sw.js?v=6').then(() => {
+    navigator.serviceWorker.register('sw.js?v=7').then(() => {
       const go = () => setTimeout(send, 2500);
       if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
     }).catch(e => console.warn('Offline page support not started:', e));

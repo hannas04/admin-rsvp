@@ -34,7 +34,8 @@
   };
   const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : null);
   const rows = () => (typeof R !== 'undefined' && Array.isArray(R) ? R : []);
-  const orders = () => (typeof O !== 'undefined' && Array.isArray(O) ? O : []);
+  const aso = () => typeof asoOn !== 'function' || asoOn();
+  const orders = () => (aso() && typeof O !== 'undefined' && Array.isArray(O) ? O : []);
   const money = n => '₦' + Math.round(+n || 0).toLocaleString('en-NG');
   const yardsOf = o => (o.items || []).reduce((a, i) => a + (+i.yards || 0), 0);
   const when = t => {
@@ -166,9 +167,10 @@
   navBtn.addEventListener('click', openAlerts);
   $('#bellBtn').addEventListener('click', openAlerts);
   $$('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
+  window.paintAlerts = () => { try { paint(); } catch (e) { /* ignore */ } };
 
   /* ================================================================== what counts as a notification */
-  const FIL = [['all', 'All'], ['unread', 'Unread'], ['rsvp', 'RSVPs'], ['order', 'Orders'], ['gate', 'Gate']];
+  const FIL_ALL = [['all', 'All'], ['unread', 'Unread'], ['rsvp', 'RSVPs'], ['order', 'Orders'], ['gate', 'Gate']];
   let filter = 'all', shown = 40;
 
   function items() {
@@ -246,7 +248,8 @@
     $('#alPerm').hidden = !('Notification' in window) || Notification.permission !== 'default';
 
     const cnt = { all: all.length, unread: n, rsvp: all.filter(i => i.type === 'rsvp').length, order: all.filter(i => i.type === 'order').length, gate: all.filter(i => i.type === 'gate').length };
-    $('#alFil').innerHTML = FIL.map(([k, l]) => '<button type="button" class="al-f' + (filter === k ? ' on' : '') + '" data-f="' + k + '">' + l + '<i>' + cnt[k] + '</i></button>').join('');
+    if (!aso() && filter === 'order') filter = 'all';
+    $('#alFil').innerHTML = FIL_ALL.filter(([k]) => k !== 'order' || aso()).map(([k, l]) => '<button type="button" class="al-f' + (filter === k ? ' on' : '') + '" data-f="' + k + '">' + l + '<i>' + cnt[k] + '</i></button>').join('');
 
     let list = all;
     if (filter === 'unread') list = unread; else if (filter !== 'all') list = all.filter(i => i.type === filter);
@@ -333,11 +336,11 @@
         enqueue({ key: 'c:' + r.id + ':' + r.checked_in_at, name: r.name, title: 'Checked in', icon: ICON.gate, tone: 'ok', text: r.name + ' arrived at the gate' });
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'orders' }, p => {
-        const o = p.new; if (!mine(o)) return;
+        const o = p.new; if (!mine(o) || !aso()) return;
         enqueue({ key: 'o:' + o.id, name: o.name, title: 'New Aso Ebi order', icon: ICON.order, tone: 'warn', text: o.name + ' · ' + yardsOf(o) + ' yards · ' + money(o.total) });
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'orders' }, p => {
-        const o = p.new; if (!mine(o) || o.payment_status !== 'paid') return;
+        const o = p.new; if (!mine(o) || !aso() || o.payment_status !== 'paid') return;
         const known = orders().find(x => String(x.id) === String(o.id));
         if (known && known.payment_status === 'paid') return;   // already paid before, this is just a status change
         enqueue({ key: 'p:' + o.id, name: o.name, title: 'Payment received', icon: ICON.pay, tone: 'ok', text: o.name + ' paid ' + money(o.total) });
@@ -383,12 +386,13 @@
     const c = counts();
     $('#rsEv').textContent = EV ? EV.title : '';
     $('#rsSlug').textContent = EV ? EV.slug : '';
-    $('#rsCounts').innerHTML = [c.guests + ' RSVPs', c.cards ? c.cards + ' printed cards' : '', c.orders + ' orders', c.gate + ' check-ins'].filter(Boolean).map(t => '<span>' + t + '</span>').join('');
+    $('#rsCounts').innerHTML = [c.guests + ' RSVPs', c.cards ? c.cards + ' printed cards' : '', aso() ? c.orders + ' orders' : '', c.gate + ' check-ins'].filter(Boolean).map(t => '<span>' + t + '</span>').join('');
     $('#rsRsvpsN').textContent = c.guests + ' guest' + (c.guests === 1 ? '' : 's') + ', including plus-ones and seat assignments';
     $('#rsCardsW').hidden = !c.cards; $('#rsCardsN').textContent = c.cards + ' cards (card guests and their check-ins)';
     $('#rsOrdersN').textContent = c.orders + ' order' + (c.orders === 1 ? '' : 's') + '. Includes paid orders, so revenue figures go back to zero.';
     $('#rsSeatsN').textContent = tableCount === null ? 'Checking…' : tableCount + ' table' + (tableCount === 1 ? '' : 's') + '. You will be asked about seating again.';
     $('#rsInvN').textContent = c.inv + ' invoice' + (c.inv === 1 ? '' : 's') + ' (kept only on this browser)';
+    const ao = aso(); $('#rsOrders').closest('.rs-opt').hidden = !ao; if (!ao) $('#rsOrders').checked = false;
     $('#rsConfirm').value = ''; $('#rsMsg').textContent = ''; $('#rsGo').disabled = true;
   }
   function canGo() {
