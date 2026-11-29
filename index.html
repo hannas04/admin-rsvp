@@ -372,11 +372,11 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 </dialog>
 
 <div class="toast" id="toast"></div>
-<script src="seating-module.js?v=5"></script>
-<script src="dashboard-extras.js?v=5"></script>
+<script src="seating-module.js?v=6"></script>
+<script src="dashboard-extras.js?v=6"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script>window.jsQR=window.jsQR||function(){return null}</script>
-<script src="pass.js?v=5"></script>
+<script>window.jsQR=window.jsQR||(window.__jsqrStub=function(){return null})</script>
+<script src="pass.js?v=6"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== CONFIG — paste from Supabase → Project Settings → API ===== */
@@ -390,7 +390,7 @@ const N=n=>'₦'+Math.round(+n||0).toLocaleString('en-NG');
 const D=d=>new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)};
 // let R=[],O=[],chan=null;
-let R=[],O=[],chan=null,EV=null,EVS=[],SUPER=false;
+let R=[],O=[],chan=null,EV=null,EVS=[],SUPER=false,OFFLINE=false;
 const TZ='Africa/Lagos';
 const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
 const yd=o=>(o.items||[]).reduce((a,i)=>a+(+i.yards||0),0);
@@ -406,19 +406,65 @@ $('#loginForm').addEventListener('submit',async e=>{
   }catch(e){$('#lmsg').textContent='Could not sign in. Check your connection and try again.'}
   finally{$('#lbtn').disabled=false}
 });
-$('#out').onclick=async()=>{if(chan)sb.removeChannel(chan);await sb.auth.signOut();location.reload()};
+$('#out').onclick=async()=>{if(chan)sb.removeChannel(chan);snapClear();await sb.auth.signOut();location.reload()};
+/* ---------- saved copy of the guest list (so the gate can start with NO internet) ---------- */
+const SNAP_EVS='gate-evs-v1',snapKey=id=>'gate-snap-v1-'+id,snapTimeKey=id=>'gate-snap-time-'+id;
+const isNetErr=e=>!!e&&(e.name==='AbortError'||/fetch|network|abort|load failed|timed? ?out|offline/i.test(String(e.message||e)));
+function snapSave(){
+  try{
+    if(!EV||OFFLINE)return;
+    const rows=R.map(r=>({id:r.id,event_id:r.event_id,name:r.name,phone:'',status:r.status,plus_ones:r.plus_ones,ticket_code:r.ticket_code,
+      checked_in:!!r.checked_in,checked_in_at:r.checked_in_at||null,source:r.source||null,batch_label:r.batch_label||null,created_at:r.created_at}));
+    LS.set(snapKey(EV.id),JSON.stringify(rows));
+    LS.set(snapTimeKey(EV.id),String(Date.now()));
+    LS.set(SNAP_EVS,JSON.stringify(EVS.map(e=>({id:e.id,title:e.title,slug:e.slug,event_date:e.event_date,place:e.place,planner:e.planner,delete_after:e.delete_after}))));
+  }catch(e){}
+}
+function snapClear(){
+  try{
+    const evs=JSON.parse(LS.get(SNAP_EVS)||'[]');
+    evs.forEach(e=>{LS.del(snapKey(e.id));LS.del(snapTimeKey(e.id))});
+    LS.del(SNAP_EVS);LS.del('gate-queue-v1');LS.del('gate-dups-v1');
+  }catch(e){}
+}
+function offlineBoot(){
+  try{
+    const evs=JSON.parse(LS.get(SNAP_EVS)||'null');
+    if(!Array.isArray(evs)||!evs.length)return false;
+    EVS=evs;SUPER=false;
+    EV=EVS.find(e=>e.id===LS.get('evId'))||EVS[0];
+    const rows=JSON.parse(LS.get(snapKey(EV.id))||'null');
+    if(!Array.isArray(rows))return false;
+    OFFLINE=true;R=rows;O=[];
+    $('#login').style.display='none';$('#app').style.display='block';
+    $('#evNew').hidden=true;$('#evDel').hidden=true;
+    fillEvents();R=rows;O=[];render();
+    const t=+LS.get(snapTimeKey(EV.id));
+    toast('Offline: using the guest list saved '+(t?new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'earlier'));
+    return true;
+  }catch(e){OFFLINE=false;return false}
+}
+window.addEventListener('online',()=>{if(OFFLINE)setTimeout(()=>{OFFLINE=false;boot()},1200)});
+
 async function boot(){
   try{
-    const {data:{session}}=await sb.auth.getSession();if(!session)return;
+    const {data:{session}}=await sb.auth.getSession();
+    if(!session){
+      if(!navigator.onLine&&offlineBoot())return;
+      $('#app').style.display='none';$('#login').style.display='grid';return;
+    }
     const [m,s]=await Promise.all([sb.rpc('my_events'),sb.rpc('is_admin')]);
+    if(m.error&&isNetErr(m.error)&&offlineBoot())return;
     SUPER=!!s.data;EVS=m.data||[];
     if(m.error||(!EVS.length&&!SUPER)){await sb.auth.signOut();$('#lmsg').textContent='This account has no event access.';return}
     $('#login').style.display='none';$('#app').style.display='block';
     $('#evNew').hidden=!SUPER;$('#evDel').hidden=!SUPER;
     fillEvents();
     await load();
+    if(chan)sb.removeChannel(chan);
     chan=sb.channel('live').on('postgres_changes',{event:'*',schema:'public'},onLive).subscribe();
   }catch(e){
+    if(isNetErr(e)&&offlineBoot())return;
     $('#app').style.display='none';$('#login').style.display='grid';
     $('#lmsg').textContent='Could not load your account or events. Check your connection and try again.';
   }
@@ -441,7 +487,7 @@ async function load(quiet){
     const [a,b]=await Promise.all([pageAll('rsvps'),pageAll('orders')]);
     if(my!==loadSeq||!EV||EV.id!==ev)return;          // a newer load or another event took over
     if(quiet&&(a.length>R.length||b.length>O.length))toast('New activity!');
-    R=a;O=b;render();
+    R=a;O=b;render();snapSave();
   }catch(e){toast('Could not load data — check your connection')}
 }
 
@@ -1205,9 +1251,9 @@ $('#invoiceDownload').onclick=async()=>{
 boot();
 
 </script>
-<script src="cards-module.js?v=5"></script>
-<script src="gate-overlay.js?v=5"></script>
-<script src="whatsapp-send.js?v=5"></script>
-<script src="admin-fixes.js?v=5"></script>
+<script src="cards-module.js?v=6"></script>
+<script src="gate-overlay.js?v=6"></script>
+<script src="whatsapp-send.js?v=6"></script>
+<script src="admin-fixes.js?v=6"></script>
 </body>
 </html>
