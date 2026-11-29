@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>Emma &amp; Lucas — Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500&family=Montserrat:wght@400;500;600&family=Playfair+Display:wght@500;700&family=WindSong&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#fff7fa;--card:#fff;--ink:#2a1620;--soft:#7a5868;--hair:#f1dce5;--acc:#d6407a;--hi:#ffe4ee;--lo:#8f1f4c;--ok:#1f9d6b;--warn:#d98a1c;--bad:#d12e5f;--grad:linear-gradient(135deg,#ffc2d9,#ee6fa0 35%,#c2275f 65%,#f59bbd);
@@ -369,13 +372,12 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 </dialog>
 
 <div class="toast" id="toast"></div>
-<script src="seating-module.js"></script>
-<script src="dashboard-extras.js"></script>
+<script src="seating-module.js?v=5"></script>
+<script src="dashboard-extras.js?v=5"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<script src="pass.js?v=4"></script>
+<script>window.jsQR=window.jsQR||function(){return null}</script>
+<script src="pass.js?v=5"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.3/html2pdf.bundle.min.js"></script>
 <script>
 /* ===== CONFIG — paste from Supabase → Project Settings → API ===== */
 const SUPABASE_URL="https://wwxqphxhdrhcusvjffka.supabase.co";
@@ -1202,8 +1204,9 @@ $('#invoiceDownload').onclick=async()=>{
 boot();
 
 </script>
-<script src="cards-module.js"></script>
-<script src="gate-overlay.js"></script>
-<script src="whatsapp-send.js"></script>
+<script src="cards-module.js?v=5"></script>
+<script src="gate-overlay.js?v=5"></script>
+<script src="whatsapp-send.js?v=5"></script>
+<script src="admin-fixes.js?v=5"></script>
 </body>
 </html>

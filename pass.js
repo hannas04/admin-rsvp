@@ -7,6 +7,14 @@
    - Otherwise (or if anything goes wrong) the built-in pink design is used,
      so a pass always works. */
 
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    r = Math.min((typeof r === 'number' ? r : (Array.isArray(r) ? r[0] : 0)) || 0, w / 2, h / 2);
+    this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+  };
+}
+
 const EVENT = { couple: "Emma & Lucas", date: "Saturday, 17 July 2027", time: "11:00 AM", place: "Lagos, Nigeria", planner: "Planned by Ever After Events" };
 
 /* Where things go on a custom graphic. Numbers are percentages of the graphic. */
