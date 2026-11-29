@@ -62,14 +62,31 @@
     };
   }
 
-  // QR camera tool: loads the first time the camera is started
+  // Prepare the QR camera tool in the background and ensure it is ready on demand.
   if (typeof window.startCam === 'function') {
     const oldStart = window.startCam;
     let jsqrReady = false;
+    let jsqrLoading = null;
+    function ensureJsqr() {
+      if (jsqrReady) return Promise.resolve();
+      if (!jsqrLoading) {
+        jsqrLoading = loadLib(JSQR_URLS).then(() => {
+          if (typeof window.jsQR !== 'function') throw new Error('QR scanner did not initialize.');
+          jsqrReady = true;
+        }).finally(() => { jsqrLoading = null; });
+      }
+      return jsqrLoading;
+    }
+
+    // Load while the dashboard is online so camera scanning can continue if
+    // the connection drops after the gate has been opened.
+    if (navigator.onLine) {
+      ensureJsqr().catch(e => console.warn('QR scanner could not be prepared for offline use:', e));
+    }
     window.startCam = async function () {
       if (!jsqrReady) {
-        try { await loadLib(JSQR_URLS); jsqrReady = true; }
-        catch (e) { say('Scanner tool could not load. Check your internet.'); }
+        try { await ensureJsqr(); }
+        catch (e) { say('Offline QR reader is not ready. If the camera does not scan, type the pass code.'); }
       }
       return oldStart.apply(this, arguments);
     };
@@ -107,8 +124,9 @@
       if (g.status !== 'attending') return { res: 'declined', guest_name: g.name, guests: n, scanned_at: null };
       if (g.checked_in) return { res: 'used', guest_name: g.name, guests: n, scanned_at: g.checked_in_at || new Date().toISOString() };
       const at = new Date().toISOString();
+      const a = queue(); a.push({ code: c, ev: String(ev), at });
+      if (!saveQueue(a)) return { res: 'offline_error' };
       g.checked_in = true; g.checked_in_at = at;
-      const a = queue(); a.push({ code: c, ev: String(ev), at }); saveQueue(a);
       if (typeof gateStats === 'function') gateStats();
       banner(); startTimer();
       return { res: 'valid', guest_name: g.name, guests: n, scanned_at: at };

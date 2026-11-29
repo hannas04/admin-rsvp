@@ -901,6 +901,7 @@ async function verify(raw){
     }
     const r=data&&data[0];
     if(!r||r.res==='invalid'){showRes('invalid','Invalid pass','No guest found for this code.');return}
+    if(r.res==='offline_error'){showRes('invalid','Check-in not saved','This device could not save the offline check-in. Reconnect and try again.');return}
     const who=r.guest_name,n=r.guests;
     if(r.res==='valid'){
       lastChecked=code;$('#gUndo').hidden=false;
