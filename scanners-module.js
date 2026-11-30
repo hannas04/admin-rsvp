@@ -13,7 +13,7 @@
   'use strict';
 
   /* ---------- SETTINGS: put the address where you will host scan.html ---------- */
-  const SCAN_PAGE = 'https://YOUR-USERNAME.github.io/YOUR-REPO/scan.html';
+  const SCAN_PAGE = 'https://hannas04.github.io/gate-scanner/';
 
   const side = document.querySelector('.side');
   const main = document.querySelector('.main');
