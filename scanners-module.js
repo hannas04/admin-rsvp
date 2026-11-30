@@ -1,19 +1,19 @@
 /* scanners-module.js   (Step 2)
    Adds a "Scanners" tab to the admin dashboard:
    - choose how many scanners this event has and name each one
-   - every scanner gets its own link (scan.html?s=TOKEN) to copy or send on WhatsApp
+   - every scanner gets its own gate-scanner link (?s=TOKEN) to copy or send on WhatsApp
    - switch a scanner on or off, rename it, delete it
    - set / change ONE password for the event (all scanners use it). It is stored hashed and cannot be read back.
    Needs scanners.sql (Step 1) to be run in Supabase first.
 
-   Add this line just before </body>, AFTER cards-module.js and BEFORE admin-fixes.js:
-       <script src="scanners-module.js?v=1"></script>
+   Add this line just before </body>, after the main dashboard script:
+       <script src="scanners-module.js?v=2"></script>
 */
 (function () {
   'use strict';
 
-  /* ---------- SETTINGS: put the address where you will host scan.html ---------- */
-  const SCAN_PAGE = 'https://hannas04.github.io/gate-scanner/';
+  /* ---------- Hosted scanner page; its login reads the token from ?s= ---------- */
+  const SCAN_PAGE = new URL('https://hannas04.github.io/gate-scanner/');
 
   const side = document.querySelector('.side');
   const main = document.querySelector('.main');
@@ -25,8 +25,15 @@
   const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const say = t => { if (typeof toast === 'function') toast(t); };
   const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : null);
-  const placeholder = /YOUR-/i.test(SCAN_PAGE);
-  const linkOf = s => SCAN_PAGE + (SCAN_PAGE.includes('?') ? '&' : '?') + 's=' + encodeURIComponent(s.token);
+  const placeholder = /YOUR-/i.test(SCAN_PAGE.href);
+  const linkOf = s => {
+    const token = typeof s.token === 'string' ? s.token.trim() : '';
+    if (!token) throw new Error('No scanner link token was returned. Refresh the scanner list or recreate this scanner.');
+    const url = new URL(SCAN_PAGE.href);
+    url.searchParams.set('s', token);
+    return url.href;
+  };
+  const pageLabel = SCAN_PAGE.origin + SCAN_PAGE.pathname;
 
   /* ---------- styles ---------- */
   const st = document.createElement('style');
@@ -54,7 +61,7 @@
   sec.innerHTML = `
     <div class="bar"><div><h2>Scanners</h2><span class="muted" id="scEvent"></span></div>
       <button class="btn btn-line btn-sm" id="scRefresh" type="button">Refresh</button></div>
-    <div class="sc-warn" id="scSetup" hidden>Open scanners-module.js and replace SCAN_PAGE at the top with the address where you host scan.html. Links will not work until you do.</div>
+    <div class="sc-warn" id="scSetup" hidden>Open scanners-module.js and set SCAN_PAGE to the address of your hosted gate scanner. Links will not work until you do.</div>
     <p class="muted" id="scMsg" role="status" aria-live="polite" style="margin-bottom:14px;font-weight:600"></p>
     <div class="two">
       <div class="box">
@@ -128,7 +135,7 @@
     $('#scRows').innerHTML = rows.length ? rows.map(s => `<tr>
       <td><b>${E(s.name)}</b></td>
       <td><span class="pill ${s.active ? 'ok' : 'bad'}">${s.active ? 'Active' : 'Off'}</span></td>
-      <td class="muted sc-link">${E(SCAN_PAGE.replace(/^https?:\/\//, '').replace(/\?.*$/, ''))}?s=${E(s.token.slice(0, 6))}\u2026</td>
+      <td class="muted sc-link">${E(pageLabel.replace(/^https?:\/\//, ''))}?s=${E(String(s.token || '').slice(0, 6))}\u2026</td>
       <td><div class="sc-act">
         <button class="btn btn-acc btn-sm" type="button" data-act="copy" data-id="${E(s.id)}"${placeholder ? ' disabled' : ''}>Copy link</button>
         <button class="btn btn-line btn-sm" type="button" data-act="wa" data-id="${E(s.id)}"${placeholder ? ' disabled' : ''}>WhatsApp</button>
@@ -140,21 +147,26 @@
   }
 
   async function refresh() {
-    if (sec.hidden && refresh.skipHidden) return;
-    if (!evId()) { rows = []; $('#scRows').innerHTML = '<tr><td colspan="4" class="empty">Select an event.</td></tr>'; $('#scEvent').textContent = ''; return; }
-    if (typeof OFFLINE !== 'undefined' && OFFLINE) { msg('Scanner settings need an internet connection.'); return; }
+    if (sec.hidden && refresh.skipHidden) return false;
+    if (!evId()) { rows = []; $('#scRows').innerHTML = '<tr><td colspan="4" class="empty">Select an event.</td></tr>'; $('#scEvent').textContent = ''; return false; }
+    if (typeof OFFLINE !== 'undefined' && OFFLINE) { msg('Scanner settings need an internet connection.'); return false; }
     const ev = evId(), my = ++seq;
     msg('Loading scanners...');
     try {
       const data = await rpc('scanner_admin_list', { p_event: ev });
-      if (my !== seq || evId() !== ev) return;
+      if (my !== seq || evId() !== ev) return false;
       rows = data || [];
+      if (!Array.isArray(rows)) throw new Error('The scanner list returned an unexpected response.');
+      if (rows.some(s => !s || typeof s.token !== 'string' || !s.token.trim()))
+        throw new Error('Scanner records loaded without link tokens. Update scanner_admin_list in Supabase to return each scanner token.');
       msg('');
       renderNameFields();
       paint();
+      return true;
     } catch (e) {
-      if (my !== seq) return;
+      if (my !== seq) return false;
       msg(e.message);
+      return false;
     }
   }
   $('#scRefresh').onclick = refresh;
@@ -177,9 +189,7 @@
       await rpc('scanner_admin_set_password', { p_event: evId(), p_password: v });
       pwSet = true;
       $('#scPw').value = '';
-      msg('Password saved. Write it down: it cannot be shown again.');
-      await refresh();
-      msg('Password saved. Write it down: it cannot be shown again.');
+      if (await refresh()) msg('Password saved. Write it down: it cannot be shown again.');
     } catch (e) { msg(e.message); }
     finally { busy = false; $('#scPwSave').disabled = false; }
   };
@@ -194,8 +204,7 @@
     try {
       const n = await rpc('scanner_admin_add', { p_event: evId(), p_names: names });
       typed = []; $('#scCount').value = 1; $('#scNames').innerHTML = '';
-      await refresh();
-      msg(n + (n === 1 ? ' scanner created.' : ' scanners created.') + ' Copy each link below.');
+      if (await refresh()) msg(n + (n === 1 ? ' scanner created.' : ' scanners created.') + ' Copy each link below.');
     } catch (e) { msg(e.message); }
     finally { busy = false; $('#scCreate').disabled = false; }
   };
@@ -211,10 +220,16 @@
     const s = rows.find(x => String(x.id) === b.dataset.id);
     if (!s) return;
     const act = b.dataset.act;
-    if (act === 'copy') { if (await copyText(linkOf(s))) say('Link copied for ' + s.name); return; }
+    if (act === 'copy') {
+      try { if (await copyText(linkOf(s))) say('Link copied for ' + s.name); }
+      catch (err) { msg(err.message); }
+      return;
+    }
     if (act === 'wa') {
-      const text = 'Hello, this is your gate scanner link for ' + (EV ? EV.title : 'the event') + ' (' + s.name + '):\n' + linkOf(s) + '\n\nI will send the password separately.';
-      window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+      try {
+        const text = 'Hello, this is your gate scanner link for ' + (EV ? EV.title : 'the event') + ' (' + s.name + '):\n' + linkOf(s) + '\n\nI will send the password separately.';
+        window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+      } catch (err) { msg(err.message); }
       return;
     }
     busy = true;
