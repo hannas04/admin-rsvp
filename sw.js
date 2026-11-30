@@ -3,7 +3,7 @@
    - Pages: network first (3.5 s), then the saved copy.
    - Scripts, styles, fonts, libraries: saved copy first, refreshed in the background.
    - Supabase (database / login / storage) is NEVER touched here. */
-const CACHE = 'gate-sw-v7';
+const CACHE = 'gate-sw-v8';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {

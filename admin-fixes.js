@@ -302,6 +302,10 @@
           setDown(true);
           const a = offlineAnswer(code, ev);
           if (a) return { data: [a], error: null };
+          const have = typeof R !== 'undefined' && Array.isArray(R) && R.length;
+          return { data: null, error: { name: 'OfflineError', message: have
+            ? 'No internet, and this phone does not know that pass. Check the code, or connect and try again.'
+            : 'No internet and no guest list saved on this phone. Connect once, reload this page, open the Gate tab, then try again.' } };
         }
         return res;
       };
@@ -345,6 +349,33 @@
     window.addEventListener('online', () => { setDown(false); flush(); });
     window.addEventListener('offline', () => setDown(true));
     document.addEventListener('visibilitychange', () => { if (!document.hidden && (queue().length || down)) flush(); });
+    // Green/red line on the Gate tab: is THIS phone ready to scan with no internet?
+    function ready() {
+      const host = $('#gStats'); if (!host) return;
+      let b = $('#gReady');
+      if (!b) {
+        b = document.createElement('div'); b.id = 'gReady';
+        b.style.cssText = 'margin-bottom:12px;padding:10px 14px;border-radius:12px;font-size:.78rem;font-weight:600';
+        host.before(b);
+      }
+      const n = typeof R !== 'undefined' && Array.isArray(R) ? R.length : 0;
+      const t = EV && +LSget('gate-snap-time-' + EV.id);
+      const sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+      const scan = ('BarcodeDetector' in window) || (typeof window.jsQR === 'function' && window.jsQR !== window.__jsqrStub);
+      const bad = [];
+      if (!n) bad.push('no guest list loaded');
+      if (!t) bad.push('guest list not saved on this phone yet');
+      if (!sw) bad.push('page not saved for offline (reload once while online)');
+      if (!scan) bad.push('QR reader not loaded (open the camera once while online)');
+      if (!bad.length) {
+        b.style.background = 'rgba(31,157,107,.14)'; b.style.color = 'var(--ok)';
+        b.textContent = '\u2713 Ready for offline: ' + n + ' guests saved at ' + new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      } else {
+        b.style.background = 'rgba(209,46,95,.12)'; b.style.color = 'var(--bad)';
+        b.textContent = '\u26A0 NOT ready for offline: ' + bad.join('; ');
+      }
+    }
+    ready(); setInterval(ready, 4000);
     renderDups();
     if (queue().length) { applyQueue(); banner(); startTimer(); flush(); }
     if (typeof OFFLINE !== 'undefined' && OFFLINE) { setDown(true); }
@@ -360,7 +391,7 @@
       navigator.serviceWorker.ready.then(r => { if (r.active) r.active.postMessage({ type: 'precache', urls }); }).catch(() => {});
     };
     window.__gatePrecache = send;
-    navigator.serviceWorker.register('sw.js?v=7').then(() => {
+    navigator.serviceWorker.register('sw.js?v=8').then(() => {
       const go = () => setTimeout(send, 2500);
       if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
     }).catch(e => console.warn('Offline page support not started:', e));
