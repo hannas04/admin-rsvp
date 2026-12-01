@@ -6,6 +6,9 @@
       This is your paper fallback if phones, signal or the internet fail at the gate.
    3. SAFETY NET: if no backup was downloaded in the last 24 hours, "Delete event" and "Start afresh"
       ask for one more confirmation before they run.
+   4. REMINDER: a banner on the Overview tab (and a "!" on the Backup tab) when the event is today, tomorrow or
+      in 2 days and there is no backup from the last 24 hours, and again after the event until a final backup
+      is downloaded. It has a "Download backup now" button and "Remind me later" (snoozes for 3 hours).
    Keep this line just before </body>, AFTER the main <script> and after admin-fixes.js:
        <script src="backup-module.js?v=1"></script>
 */
@@ -42,7 +45,8 @@
   #v-backup .bk-opts{display:grid;gap:10px;margin:12px 0 16px}
   #v-backup .bk-opts label{display:flex;gap:8px;align-items:center}
   #v-backup .bk-last{font-weight:600;margin:10px 0 14px}
-  #v-backup .bk-msg{font-weight:600;margin-top:12px;min-height:1.2em}`;
+  #v-backup .bk-msg{font-weight:600;margin-top:12px;min-height:1.2em}
+  #bkBanner .bk-act{display:flex;flex-wrap:wrap;gap:8px}`;
   document.head.appendChild(st);
 
   /* ---------- nav button + section ---------- */
@@ -50,7 +54,7 @@
   btn.className = 'nav';
   btn.id = 'navBackup';
   btn.type = 'button';
-  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Backup';
+  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Backup <b id="bkDot" hidden>!</b>';
   side.insertBefore(btn, out);
 
   const sec = document.createElement('section');
@@ -105,6 +109,7 @@
     const fresh = (Date.now() - t) / 36e5 < 24;
     el.textContent = (fresh ? '\u2713 ' : '\u26A0 ') + 'Last backup: ' + when(t);
     el.style.color = fresh ? 'var(--ok)' : 'var(--warn)';
+    reminder();
   }
 
   /* ---------- helpers ---------- */
@@ -159,7 +164,7 @@
     return { guests, orders, seating, scanners, invoices };
   }
 
-  $('#bkRun').onclick = async () => {
+  async function runBackup() {
     const ev = evObj();
     if (!ev) return bmsg('Select an event first.');
     if (isOffline()) return bmsg('A full backup needs internet. Connect and try again.');
@@ -233,10 +238,13 @@ NOTES
       lsSet(lastKey(), String(Date.now()));
       paint();
       bmsg('Downloaded ' + fileName + ': ' + d.guests.length + ' guests, ' + d.orders.length + ' orders, ' + d.seating.tables.length + ' tables.' + note);
+      say('Backup downloaded: ' + fileName);
     } catch (e) {
       bmsg('Backup failed: ' + (e && e.message || e));
+      say('Backup failed: ' + (e && e.message || e));
     } finally { run.disabled = false; }
-  };
+  }
+  $('#bkRun').onclick = runBackup;
 
   /* ================================================================== 2. PRINTABLE GUEST LIST */
   function listHtml(ev, guests, seat, o) {
@@ -353,4 +361,74 @@ NOTES
     const ok = confirm('You have NOT downloaded a full backup of "' + ev.title + '" in the last 24 hours.\n\nThis action cannot be undone.\n\nPress Cancel to go back (then use the Backup tab), or OK to continue anyway.');
     if (!ok) { e.stopPropagation(); e.preventDefault(); }
   }, true);
+
+  /* ================================================================== 4. REMINDER */
+  const HOUR = 36e5;
+  const banner = document.createElement('div');
+  banner.className = 'al-banner';                       // same look as the dashboard's notification banner
+  banner.id = 'bkBanner';
+  banner.hidden = true;
+  { const ov = $('#v-overview'); if (ov) { const bar = ov.querySelector('.bar'); if (bar) bar.after(banner); else ov.prepend(banner); } }
+
+  const snoozeKey = () => 'backup-snooze-v1-' + evObj().id;
+  const dayKey = t => new Date(t).toLocaleDateString('en-CA', { timeZone: TZONE });          // YYYY-MM-DD in Lagos time
+  const dayNum = s => { const p = s.split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; };
+
+  // Returns what to tell the planner, or null when no reminder is needed
+  function reminderInfo(ev) {
+    const now = Date.now(), evt = new Date(ev.event_date).getTime();
+    if (!evt) return null;
+    if (typeof R !== 'undefined' && Array.isArray(R) && !R.length) return null;             // nothing to protect yet
+    const last = +lsGet(lastKey()) || 0;
+
+    // AFTER the event: a final backup (with the check-in results) is needed before the data is deleted
+    if (now > evt + 6 * HOUR) {
+      const del = ev.delete_after ? new Date(ev.delete_after).getTime() : 0;
+      if (now > (del || evt + 30 * 24 * HOUR)) return null;
+      if (last > evt + 6 * HOUR) return null;                                                // final backup already done
+      const soon = del && del - now < 3 * 24 * HOUR;
+      const delText = del ? new Date(del).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: TZONE }) : '';
+      return soon
+        ? { tone: 'bad', title: 'Event data is deleted soon', text: 'download a final backup before ' + delText + '. It keeps the check-in results.' }
+        : { tone: 'warn', title: 'The event is over', text: 'download a final backup to keep the check-in results' + (delText ? ' (the data is deleted on ' + delText + ')' : '') + '.' };
+    }
+
+    // BEFORE the event: today, tomorrow or in 2 days, and no backup in the last 24 hours
+    const days = dayNum(dayKey(evt)) - dayNum(dayKey(now));
+    if (days >= 0 && days <= 2) {
+      if (now - last < 24 * HOUR) return null;
+      const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : 'in 2 days';
+      return { tone: 'warn', title: 'Event is ' + when, text: last ? 'your last backup is more than 24 hours old.' : "you haven't downloaded a backup yet." };
+    }
+    return null;
+  }
+
+  function reminder() {
+    const dot = $('#bkDot'), ev = evObj();
+    if (!ev) { banner.hidden = true; if (dot) dot.hidden = true; return; }
+    const info = reminderInfo(ev);
+    if (dot) dot.hidden = !info;                                                             // the "!" on the Backup tab
+    if (!info) { banner.hidden = true; return; }
+    if ((+lsGet(snoozeKey()) || 0) > Date.now()) { banner.hidden = true; return; }           // "Remind me later" was pressed
+    banner.hidden = false;
+    banner.style.borderColor = info.tone === 'bad' ? 'var(--bad)' : '';
+    const off = isOffline();
+    banner.innerHTML = '<span><b>' + E(info.title) + '</b> \u2014 ' + E(info.text) + '</span><span class="bk-act">' +
+      '<button class="btn btn-acc btn-sm" type="button" data-bk="now"' + (off ? ' disabled' : '') + '>' + (off ? 'Needs internet' : 'Download backup now') + '</button>' +
+      '<button class="btn btn-line btn-sm" type="button" data-bk="later">Remind me later</button></span>';
+  }
+
+  banner.addEventListener('click', async e => {
+    const b = e.target.closest('[data-bk]');
+    if (!b || !evObj()) return;
+    if (b.dataset.bk === 'later') { lsSet(snoozeKey(), String(Date.now() + 3 * HOUR)); reminder(); return; }
+    b.disabled = true; b.textContent = 'Downloading\u2026';
+    await runBackup();
+    reminder();
+  });
+
+  // the dashboard loads its data a moment after this file, so check a few times and then every 20 seconds
+  setTimeout(reminder, 1500);
+  setTimeout(reminder, 6000);
+  setInterval(reminder, 20000);
 })();
