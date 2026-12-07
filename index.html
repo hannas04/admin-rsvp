@@ -271,6 +271,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
             <label>Left / right<span class="rg"><input id="pdQrX" type="range" min="10" max="90" step="0.5" value="50"><output id="pdQrXV"></output></span></label>
             <label>Up / down<span class="rg"><input id="pdQrY" type="range" min="0" max="90" step="0.5" value="45"><output id="pdQrYV"></output></span></label>
             <label>Size<span class="rg"><input id="pdQrW" type="range" min="15" max="90" step="0.5" value="50"><output id="pdQrWV"></output></span></label>
+            <label>Ticket code text size<span class="rg"><input id="pdCodeFontSize" type="range" min="1" max="8" step="0.1" value="3.2"><output id="pdCodeFontSizeV"></output></span></label>
 
             <strong class="pd-h">Ticket code</strong>
             <label class="pd-chk"><input id="pdShowCode" type="checkbox" checked> Ticket code under the QR</label>
@@ -377,7 +378,7 @@ textarea.in{min-height:110px;resize:vertical;font-family:inherit}
 <script src="dashboard-extras.js?v=8"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script>window.jsQR=window.jsQR||(window.__jsqrStub=function(){return null})</script>
-<script src="pass.js?v=8"></script>
+<script src="pass.js?v=9"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 /* ===== CONFIG — paste from Supabase → Project Settings → API ===== */
@@ -722,19 +723,21 @@ $('#waX').onclick=()=>$('#waDlg').close();
   }
   const BUCKET='pass-designs';
   const SAMPLE={name:'Adaeze Okonkwo-Williams',plus_ones:2,ticket_code:'EL7K2M9Q'};
-  const ids=['QrX','QrY','QrW'];
+  const ids=['QrX','QrY','QrW','CodeFontSize'];
   let row=null,file=null,blobUrl=null,busy=false,seq=0,timer=null,problem='';
 
   const val=id=>$('#pd'+id);
   function readLayout(){
     return {
       qrX:+val('QrX').value,qrY:+val('QrY').value,qrW:+val('QrW').value,
-      showName:false,showGuests:false,showCode:val('ShowCode').checked,textColor:val('Color').value
+      showName:false,showGuests:false,showCode:val('ShowCode').checked,
+      codeFontSize:+val('CodeFontSize').value,textColor:val('Color').value
     };
   }
   function writeInputs(L){
     L=Object.assign({},DEFAULT_PASS_LAYOUT,L||{});
     val('QrX').value=L.qrX;val('QrY').value=L.qrY;val('QrW').value=L.qrW;
+    val('CodeFontSize').value=Math.min(8,Math.max(1,Number(L.codeFontSize)||DEFAULT_PASS_LAYOUT.codeFontSize));
     val('ShowCode').checked=!!L.showCode;
     val('Color').value=L.textColor||'#2a1620';
     showNumbers();

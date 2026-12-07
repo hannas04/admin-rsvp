@@ -41,7 +41,7 @@ const loadScript = (src) => new Promise((resolve, reject) => {
     await Promise.all([
       loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js'),
       loadScript('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js'),
-      loadScript('pass.js?v=5')
+      loadScript('pass.js?v=6')
     ]);
 
     if (!window.supabase) throw new Error('Supabase library did not load.');
