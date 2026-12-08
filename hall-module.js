@@ -15,7 +15,7 @@
   if (!side || !main || !out || typeof sb === 'undefined' || typeof HALL === 'undefined') return;
 
   /* ===== SETTING: where you uploaded find-seat.html (same folder as ticket.html is fine) ===== */
-  const FIND_PAGE = 'https://hannas04.github.io/ticket-RSVP/find-seat.html';
+  const FIND_PAGE = 'https://hannas04.github.io/find-seats/';
 
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const E = HALL.esc, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
