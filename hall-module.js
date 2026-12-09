@@ -1,13 +1,13 @@
-/* hall-module.js  (v1)
+/* hall-module.js  (v2)
    Adds to the admin dashboard, ONLY for events where seating is switched on:
-   1. a "Hall map" tab: design the hall like an architect plan (round / square / rectangle / head tables,
-      stage, dance floor, rug colour, bar, buffet, DJ, entrance, walls ...). Tables come from the Seating tab.
-   2. a "Seat finder QR" for the hall door, shown on Overview and in the Hall map tab.
-      You can download it as a ready-to-print poster or as the plain QR.
-   Needs hall.sql (run once in Supabase) and hall-render.js loaded BEFORE this file.
-   Add just before </body>, after backup-module.js:
-       <script src="hall-render.js?v=1"></script>
-       <script src="hall-module.js?v=1"></script>
+   1. a "Hall map" tab: a realistic hall plan with flowers, colours, chairs, decor and your own items,
+      real measurements (hall, ceiling, every table and item, the gaps between them), undo and a 3D view.
+   2. the celebrant's guest list: a link she fills in like a spreadsheet. Her names show on your map.
+   3. a "Seat finder QR" for the hall door, shown on Overview and in the Hall map tab.
+   Needs hall.sql (already run before), hall-sheet.sql (run once for the guest list) and
+   hall-render.js loaded BEFORE this file:
+       <script src="hall-render.js?v=2"></script>
+       <script src="hall-module.js?v=2"></script>
 */
 (function () {
   'use strict';
@@ -30,11 +30,26 @@
   const st = document.createElement('style');
   st.textContent = `
   #v-hall .hm-grid{display:grid;grid-template-columns:1fr 330px;gap:14px;align-items:start}
-  @media(max-width:1000px){#v-hall .hm-grid{grid-template-columns:1fr}}
+  #v-hall .hm-grid>.box:first-child{position:sticky;top:10px}
+  @media(max-width:1000px){#v-hall .hm-grid{grid-template-columns:1fr}#v-hall .hm-grid>.box:first-child{position:static}}
   #hmStage{width:100%;touch-action:none;border:1px solid var(--hair);border-radius:12px;overflow:hidden;background:#fff;user-select:none}
   #hmStage svg{display:block;width:100%;height:auto}
   #v-hall .hm-side .box,#v-hall .hq-host{margin-bottom:14px}
-  .hm-add{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+  .hm-add{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:10px}
+  .hm-g{font-size:.7rem;font-weight:700;color:var(--soft);text-transform:uppercase;margin-bottom:4px}
+  .hm-tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  .hm-tools .on{background:var(--hi);border-color:var(--acc)}
+  .hm-view.tilt{perspective:1300px;padding:0 0 10px}
+  .hm-view.tilt #hmStage{transform:rotateX(42deg) scale(.96);transform-origin:50% 60%;box-shadow:0 30px 40px rgba(0,0,0,.25);touch-action:auto}
+  #hmStage{transition:transform .5s}
+  .hm-note{border:1px solid var(--acc);background:var(--hi);border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+  .hm-sheets{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
+  .hm-card{border:1px solid var(--hair);border-radius:12px;padding:10px 12px}
+  .hm-card h4{display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}
+  .hm-g1{display:grid;grid-template-columns:1fr 110px 30px;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--hair)}
+  .hm-g1 select{min-width:0;padding:4px}
+  .hm-g1 small{display:block;color:var(--soft)}
+  .hm-over{color:var(--bad)}
   .hm-f{display:grid;gap:10px}.hm-f label{display:grid;gap:4px;font-size:.72rem;color:var(--soft)}
   .hm-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .hm-act{display:flex;flex-wrap:wrap;gap:6px}
@@ -64,23 +79,46 @@
     <div id="hmBody">
       <div class="box hq-host" id="hmQr"></div>
       <div class="hm-grid">
-        <div class="box"><h3>Drag things to place them. Click one to edit it.</h3><div id="hmStage"></div>
-          <p class="muted" style="margin-top:10px">Tip: the guide line starts at the first <b>Entrance</b> and walks around stages, bars, tables and walls, so leave a clear aisle between tables. Arrow keys nudge the selected item, Delete removes it.</p></div>
+        <div class="box"><h3>Drag things to place them. Click one to edit it.</h3>
+          <div id="hmNew"></div>
+          <div class="hm-tools">
+            <button class="btn btn-line btn-sm" type="button" data-hm="undo" id="hmUndo">Undo</button>
+            <button class="btn btn-line btn-sm" type="button" data-hm="measure" id="hmMeas">Show measurements</button>
+            <button class="btn btn-line btn-sm" type="button" data-hm="tilt" id="hmTilt">3D view</button>
+            <button class="btn btn-line btn-sm" type="button" data-hm="picture">Download picture</button>
+            <button class="btn btn-line btn-sm" type="button" data-hm="sizes">Download measurements</button>
+          </div>
+          <div class="hm-view" id="hmView"><div id="hmStage"></div></div>
+          <p class="muted" style="margin-top:10px">Tip: click an item to see the free space around it. <b style="color:var(--bad)">Red</b> means less than 90 cm, too tight to walk. The guide starts at the first <b>Entrance</b>. Arrow keys nudge, Delete removes.</p></div>
         <div class="hm-side">
           <div class="box"><h3>Selected</h3><div id="hmInsp"></div></div>
-          <div class="box"><h3>Hall</h3><div class="hm-f" id="hmSet">
-            <div class="hm-row"><label>Width (m)<input class="in" id="hmW" type="number" min="6" max="100" step="1"></label><label>Length (m)<input class="in" id="hmH" type="number" min="6" max="100" step="1"></label></div>
+          <div class="box"><h3>Add to the hall</h3><div id="hmAdd"></div></div>
+          <div class="box"><h3>All tables: chairs and flowers</h3><div class="hm-f">
+            <div class="hm-row"><label>Chairs<select class="in" id="hmChair"></select></label><label>Tablecloth<input id="hmCloth" type="color" style="height:42px;padding:2px"></label></div>
+            <div class="hm-row"><label>Flowers<select class="in" id="hmFlower"></select></label><label>Flower colour<input id="hmFc" type="color" style="height:42px;padding:2px"></label></div>
+            <button class="btn btn-line btn-sm" type="button" data-hm="styleall">Make every table the same</button></div></div>
+          <div class="box"><h3>Hall size and floor</h3><div class="hm-f" id="hmSet">
+            <div class="hm-row"><label>Width (m)<input class="in" id="hmW" type="number" min="6" max="100" step=".1"></label><label>Length (m)<input class="in" id="hmH" type="number" min="6" max="100" step=".1"></label></div>
+            <div class="hm-row"><label>Ceiling height (m)<input class="in" id="hmCeil" type="number" min="2" max="20" step=".1"></label><label>Guest step length (m)<input class="in" id="hmStep" type="number" min=".4" max="1" step=".05"></label></div>
+            <label>Floor type<select class="in" id="hmStyle"></select></label>
             <div class="hm-row"><label>Floor colour<input id="hmFloor" type="color" style="height:42px;padding:2px"></label><label>Wall colour<input id="hmWall" type="color" style="height:42px;padding:2px"></label></div>
-            <div class="hm-row"><label>Guide line from<input id="hmP1" type="color" style="height:42px;padding:2px"></label><label>Guide line to<input id="hmP2" type="color" style="height:42px;padding:2px"></label></div>
+            <div class="hm-row"><label>Guide line<input id="hmP1" type="color" style="height:42px;padding:2px"></label><label>"Your table" colour<input id="hmP2" type="color" style="height:42px;padding:2px"></label></div>
             <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="hmSnap"> Snap to a 25 cm grid</label>
             <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="hmGrid"> Show 1 m grid</label></div></div>
-          <div class="box"><h3>Add to the hall</h3><div class="hm-add" id="hmAdd"></div></div>
           <div class="box"><h3>Tables from Seating</h3><div id="hmTables"></div></div>
         </div>
       </div>
+      <div class="box" id="hmList" style="margin-top:14px"></div>
     </div>`;
   main.appendChild(sec);
-  $('#hmAdd').innerHTML = Object.keys(HALL.TYPES).filter(k => k !== 'table').map(k => `<button class="btn btn-line btn-sm" type="button" data-hm="add:${k}">${E(HALL.TYPES[k].name.replace(/ \(.*\)/, ''))}</button>`).join('');
+  const opts = o => Object.entries(o).map(([k, v]) => `<option value="${k}">${E(v)}</option>`).join('');
+  const chairNames = Object.fromEntries(Object.keys(HALL.CHAIRS).map(k => [k, k[0].toUpperCase() + k.slice(1)]));
+  $('#hmChair').innerHTML = opts(chairNames); $('#hmFlower').innerHTML = opts(HALL.FLOWERS); $('#hmStyle').innerHTML = opts(HALL.FLOORS);
+  const groups = {};
+  Object.entries(HALL.TYPES).forEach(([k, t]) => { if (k !== 'table') (groups[t.group] = groups[t.group] || []).push([k, t.name.replace(/ \(.*\)/, '')]); });
+  $('#hmAdd').innerHTML = Object.entries(groups).map(([g, list]) => `<div class="hm-g">${E(g)}</div><div class="hm-add">${list.map(([k, n]) => `<button class="btn btn-line btn-sm" type="button" data-hm="add:${k}">${E(n)}</button>`).join('')}</div>`).join('');
+  const head = $('.invoice-actions', sec);
+  head.insertAdjacentHTML('afterbegin', '<button class="btn btn-line btn-sm" type="button" data-hm="tolist">Celebrant\'s guest list</button>');
 
   btn.onclick = () => {
     $$('.nav').forEach(x => x.classList.toggle('on', x === btn));
@@ -88,7 +126,7 @@
     if (typeof stopCam === 'function') stopCam();
     gate();
     const e = evo();
-    if (e && seatingOn()) { if (loadedFor !== String(e.id)) loadHall(); else renderAll(); }
+    if (e && seatingOn()) { if (loadedFor !== String(e.id)) loadHall(); else { renderAll(); refreshTables().then(refreshSheet); } }
     paintQr();
   };
 
@@ -99,6 +137,42 @@
   const setDirty = v => { dirty = v !== false; $('#hmSave').textContent = dirty ? 'Save hall map *' : 'Save hall map'; };
   const isOffline = () => typeof OFFLINE !== 'undefined' && OFFLINE;
   const newId = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  let undo = [], lastKey = '', tilted = false, drag = null;
+  const remember = key => {   /* call BEFORE changing the map. Typing in the same box counts as one change */
+    if (key && key === lastKey) return;
+    lastKey = key || ''; undo.push(JSON.stringify(L)); if (undo.length > 60) undo.shift(); $('#hmUndo').disabled = false;
+  };
+  const low = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  /* who sits at each table: dashboard guests (RSVPs) plus the celebrant's list, same name counted once */
+  function seated() {
+    const m = {};
+    const add = (tid, name, plus, from) => {
+      const t = m[tid] = m[tid] || { n: 0, names: new Map() };
+      if (t.names.has(low(name))) return;
+      t.names.set(low(name), { name, plus, from }); t.n += 1 + plus;
+    };
+    if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => { if (g.table_id && g.status === 'attending') add(String(g.table_id), g.name, +g.plus_ones || 0, 'RSVP'); });
+    if (sh) {
+      const tid = new Map(sh.doc.tables.map(t => [t.k, t.tid]));
+      sh.doc.guests.forEach(g => { if (tid.get(g.t) && g.name.trim()) add(tid.get(g.t), g.name, g.plus, "Celebrant's list"); });
+    }
+    return m;
+  }
+  const counts = () => Object.fromEntries(Object.entries(seated()).map(([k, v]) => [k, v.n]));
+
+  /* a free place on the floor, nearest to the wanted point */
+  function findSpot(w, h, wx, wy) {
+    const solid = L.items.filter(i => HALL.TYPES[i.type].blocks || ['entrance', 'dance', 'rug'].includes(i.type));
+    const rad = i => { const r = i.rot * Math.PI / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r)); return { x: i.w / 2 * c + i.h / 2 * s, y: i.w / 2 * s + i.h / 2 * c }; };
+    const boxes = solid.map(i => ({ x: i.x, y: i.y, r: rad(i), pad: i.type === 'table' ? 1.9 : 1 }));
+    let best = null, bd = 1e9;
+    for (let y = h / 2 + 0.8; y <= L.h - h / 2 - 0.8; y += 0.5) for (let x = w / 2 + 0.8; x <= L.w - w / 2 - 0.8; x += 0.5) {
+      const d = Math.hypot(x - wx, y - wy); if (d >= bd) continue;
+      if (boxes.every(b => Math.abs(x - b.x) >= w / 2 + b.r.x + b.pad || Math.abs(y - b.y) >= h / 2 + b.r.y + b.pad)) { best = { x, y }; bd = d; }
+    }
+    return best || { x: clamp(wx, 0, L.w), y: clamp(wy, 0, L.h) };
+  }
 
   function gate() {
     const on = seatingOn();
@@ -113,40 +187,70 @@
     L.items = L.items.filter(i => i.type !== 'table' || m.has(i.tableId));
     L.items.forEach(i => { if (i.type !== 'table') return; const t = m.get(i.tableId); i.label = tlabel(t); i.seats = +t.seats || 0; i.side = t.side || ''; });
   }
+  function placeAll() {
+    const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId));
+    const stg = L.items.find(i => i.type === 'stage'), top = (stg ? stg.y + stg.h / 2 : 1) + 2.5;
+    tables.filter(t => !placed.has(String(t.id))).forEach(t => {
+      const z = HALL.tableSize(t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', t.seats), p = findSpot(z.w, z.h, L.w / 2, top + 1.5);
+      placeTable(t, p.x, p.y);
+    });
+  }
   function placeTable(t, x, y) {
     const shape = t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', z = HALL.tableSize(shape, t.seats);
-    const it = { id: newId(), type: 'table', tableId: String(t.id), label: tlabel(t), seats: +t.seats || 0, side: t.side || '', shape, x, y, w: z.w, h: z.h, rot: 0, color: '' };
+    const it = HALL.norm({ w: L.w, h: L.h, items: [{ id: newId(), type: 'table', tableId: String(t.id), label: tlabel(t), seats: +t.seats || 0, side: t.side || '', shape, x, y, w: z.w, h: z.h }] }).items[0];
     L.items.push(it); return it;
   }
 
   /* ---------- drawing ---------- */
-  function renderCanvas() { if (L) $('#hmStage').innerHTML = HALL.svg(L, { edit: true, sel, grid: L.grid }); }
+  function renderCanvas() { if (L) { occSig = JSON.stringify(counts()); $('#hmStage').innerHTML = HALL.svg(L, { edit: true, sel, grid: L.grid, measure: L.measure, occupancy: counts() }); } }
+  let occSig = '';
   function renderSettings() {
-    $('#hmW').value = L.w; $('#hmH').value = L.h; $('#hmFloor').value = L.floor; $('#hmWall').value = L.wall;
-    $('#hmP1').value = L.p1; $('#hmP2').value = L.p2; $('#hmSnap').checked = L.snap; $('#hmGrid').checked = L.grid;
+    const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
+    set('#hmW', L.w); set('#hmH', L.h); set('#hmCeil', L.ceil); set('#hmStep', L.step); set('#hmStyle', L.floorStyle);
+    set('#hmFloor', L.floor); set('#hmWall', L.wall); set('#hmP1', L.p1); set('#hmP2', L.p2);
+    set('#hmChair', L.chair); set('#hmCloth', L.cloth); set('#hmFlower', L.flower); set('#hmFc', L.fc);
+    $('#hmSnap').checked = L.snap; $('#hmGrid').checked = L.grid;
+    $('#hmMeas').classList.toggle('on', L.measure); $('#hmTilt').classList.toggle('on', tilted); $('#hmView').classList.toggle('tilt', tilted);
+    $('#hmUndo').disabled = !undo.length;
   }
   function renderTables() {
     const box = $('#hmTables');
     if (!tablesOk) { box.innerHTML = '<p class="muted">Could not load the tables. Open the Seating tab, then press Reload.</p>'; return; }
-    if (!tables.length) { box.innerHTML = '<p class="muted">No tables yet. Create them in the Seating tab, then place them here.</p>'; return; }
-    const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId)), left = tables.filter(t => !placed.has(String(t.id))).length;
+    if (!tables.length) { box.innerHTML = '<p class="muted">No tables yet. Create them in the Seating tab, or from the celebrant\'s list below.</p>'; return; }
+    const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId)), left = tables.filter(t => !placed.has(String(t.id))).length, c = counts();
     box.innerHTML = (left ? `<button class="btn btn-acc btn-sm" type="button" data-hm="placeall" style="margin-bottom:8px">Place all ${left} unplaced tables</button><p class="muted" style="margin-bottom:8px">Guests at a table that is not on the map are told to ask an usher.</p>` : '') +
-      tables.map(t => `<div class="hm-tr"><span><b>${E(tlabel(t))}</b> <small class="muted">${+t.seats} seats</small></span>${placed.has(String(t.id)) ? '<span class="pill ok">On map</span>' : `<button class="btn btn-line btn-sm" type="button" data-hm="place:${E(t.id)}">Place</button>`}</div>`).join('');
+      tables.map(t => `<div class="hm-tr"><span><b>${E(tlabel(t))}</b> <small class="${(c[String(t.id)] || 0) > +t.seats ? 'hm-over' : 'muted'}">${c[String(t.id)] || 0} of ${+t.seats} seats</small></span>${placed.has(String(t.id)) ? '<span class="pill ok">On map</span>' : `<button class="btn btn-line btn-sm" type="button" data-hm="place:${E(t.id)}">Place</button>`}</div>`).join('');
   }
+  const walkText = it => {
+    const p = HALL.plan(L, it.id);
+    if (!p) return 'Add an Entrance to measure the walk.';
+    return p.fallback ? 'No clear walking path from the entrance. Move things to open an aisle.' : `Walk from the entrance: ${p.len.toFixed(1)} m, about ${Math.round(p.len / L.step)} steps.`;
+  };
+  const choose = (id, label, map, val, first) => `<label>${label}<select class="in" id="${id}"><option value="">${E(first)}</option>${Object.entries(map).map(([k, v]) => `<option value="${k}"${k === val ? ' selected' : ''}>${E(v)}</option>`).join('')}</select></label>`;
+  const colour = (id, label, v) => `<label>${label}<input id="${id}" type="color" value="${v}" style="height:42px;padding:2px"></label>`;
+  const number = (id, label, v, step) => `<label>${label}<input class="in" id="${id}" type="number" step="${step}" min="0" value="${v}"></label>`;
   function renderInsp() {
     const it = cur(), b = $('#hmInsp');
     if (!it) { b.innerHTML = '<p class="muted">Click something on the map to edit it, or drag it to move it.</p>'; return; }
     const T = HALL.TYPES[it.type], tb = it.type === 'table', shapes = { round: 'Round', square: 'Square', rect: 'Rectangle', head: 'Head table' };
+    const flowery = tb || HALL.FLOWERY.includes(it.type) || ['backdrop', 'cake', 'booth', 'sofa'].includes(it.type);
+    const who = tb ? [...((seated()[it.tableId] || {}).names || new Map()).values()] : [];
     b.innerHTML = `<div class="hm-f"><strong>${E(T.name)}${tb ? ': ' + E(it.label) : ''}</strong>
-      ${tb ? '<p class="muted">Name and seats come from the Seating tab.</p>' : `<label>Text on it<input class="in" id="hiLabel" maxlength="40" value="${E(it.label)}" placeholder="${E(T.label)}"></label>`}
-      <div class="hm-row"><label>Width (m)<input class="in" id="hiW" type="number" min=".2" step=".1" value="${+it.w.toFixed(2)}"></label><label>Height (m)<input class="in" id="hiH" type="number" min=".2" step=".1" value="${+it.h.toFixed(2)}"></label></div>
-      <div class="hm-row"><label>Turn (degrees)<input class="in" id="hiRot" type="number" step="5" value="${Math.round(it.rot)}"></label><label>Colour<input id="hiColor" type="color" value="${it.color || T.color || '#ffffff'}" style="height:42px;padding:2px"></label></div>
+      ${tb ? '<p class="muted">Name and seats come from the Seating tab.</p>' : `<label>${it.type === 'custom' ? 'What is it?' : 'Text on it'}<input class="in" id="hiLabel" maxlength="40" value="${E(it.label)}" placeholder="${E(T.label)}"></label>`}
+      <div class="hm-row">${number('hiW', 'Width (m)', +it.w.toFixed(2), '.1')}${number('hiH', 'Length (m)', +it.h.toFixed(2), '.1')}</div>
+      <div class="hm-row">${number('hiT', 'Height (m)', +it.t.toFixed(2), '.05')}${number('hiRot', 'Turn (degrees)', Math.round(it.rot), '5')}</div>
+      ${it.t > L.ceil ? '<p class="hm-over">This is taller than the ceiling.</p>' : ''}
+      <div class="hm-row">${colour('hiColor', tb ? 'Tablecloth' : 'Colour', it.color || (tb ? L.cloth : T.color))}${tb ? choose('hiChair', 'Chairs', chairNames, it.chair, 'Same as all') : ''}</div>
+      ${flowery ? `<div class="hm-row">${choose('hiFlower', 'Flowers', HALL.FLOWERS, it.flower, 'Same as all')}${colour('hiFc', 'Flower colour', it.fc || L.fc)}</div>` : ''}
       ${tb ? `<label>Table shape<select class="in" id="hiShape">${HALL.SHAPES.map(s => `<option value="${s}"${s === it.shape ? ' selected' : ''}>${shapes[s]}</option>`).join('')}</select></label>` : ''}
+      ${it.type === 'custom' ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="hiRound"${it.shape === 'round' ? ' checked' : ''}> Round shape</label>` : ''}
+      ${tb ? `<p class="muted">${E(walkText(it))}</p>` : ''}
       <div class="hm-act"><button class="btn btn-line btn-sm" type="button" data-hm="rot">Turn 15&deg;</button>
-      ${tb ? '<button class="btn btn-line btn-sm" type="button" data-hm="resetcolor">Side colour</button>' : '<button class="btn btn-line btn-sm" type="button" data-hm="dup">Duplicate</button>'}
-      <button class="btn btn-line btn-sm" type="button" data-hm="del">${tb ? 'Remove from hall' : 'Delete'}</button></div></div>`;
+      ${tb ? '<button class="btn btn-line btn-sm" type="button" data-hm="resetstyle">Same style as all</button>' : '<button class="btn btn-line btn-sm" type="button" data-hm="dup">Duplicate</button>'}
+      <button class="btn btn-line btn-sm" type="button" data-hm="del">${tb ? 'Remove from hall' : 'Delete'}</button></div>
+      ${tb ? `<div><b>At this table (${who.reduce((a, g) => a + 1 + g.plus, 0)})</b>${who.length ? who.map(g => `<div class="hm-tr"><span>${E(g.name)}${g.plus ? ' +' + g.plus : ''}</span><small class="muted">${E(g.from)}</small></div>`).join('') : '<p class="muted">Nobody yet.</p>'}</div>` : ''}</div>`;
   }
-  function renderAll() { if (!L) return; renderSettings(); renderCanvas(); renderInsp(); renderTables(); setDirty(dirty); }
+  function renderAll() { if (!L) return; renderSettings(); renderCanvas(); renderInsp(); renderTables(); renderList(); setDirty(dirty); }
 
   /* ---------- load / save ---------- */
   async function loadHall(quiet) {
@@ -163,8 +267,18 @@
       hasSaved = false; L = HALL.blank();
     } else { hasSaved = !!h.data; L = h.data ? HALL.norm(h.data) : HALL.blank(); if (!quiet || !$('#hmMsg').textContent.startsWith('Run')) msg(''); }
     tablesOk = !s.error && !!s.data; tables = tablesOk ? (s.data.tables || []) : [];
-    syncTables(); sel = null; dirty = false; sig = '';
+    syncTables(); sel = null; dirty = false; sig = ''; undo = []; lastKey = '';
+    sh = null; sheetErr = '';
     renderAll();
+    await refreshSheet();
+  }
+  async function refreshTables() {
+    const e = evo(); if (!e || !L) return;
+    const { data, error } = await sb.rpc('seating_load', { p_event: e.id });
+    if (error || !data || !evo() || String(evo().id) !== String(e.id)) return;
+    const before = JSON.stringify(tables);
+    tablesOk = true; tables = data.tables || [];
+    if (JSON.stringify(tables) !== before) { syncTables(); renderAll(); }
   }
   async function save() {
     const e = evo(); if (!L || !e) return;
@@ -173,8 +287,166 @@
     const { error } = await sb.rpc('hall_save', { p_event: e.id, p_layout: L });
     b.disabled = false;
     if (error) { msg(/function|does not exist|schema cache|Could not find/i.test(error.message || '') ? 'Run hall.sql in Supabase first.' : error.message); return say('Could not save the hall map'); }
-    hasSaved = true; sqlMissing = false; sig = ''; setDirty(false); msg('Saved. Guests who scan the door QR now see this map.'); say('Hall map saved');
+    hasSaved = true; sqlMissing = false; sig = ''; setDirty(false);
+    const blocked = L.items.filter(i => i.type === 'table' && (HALL.plan(L, i.id) || {}).fallback).map(i => i.label);
+    msg('Saved. Guests who scan the door QR now see this map.' + (blocked.length ? ' Warning: no clear walking path to ' + blocked.join(', ') + '. Open an aisle and save again.' : ''));
+    say('Hall map saved');
   }
+
+  /* ================================================================== CELEBRANT'S GUEST LIST */
+  let sh = null, sheetErr = '', sheetBusy = false;
+  const sheetUrl = () => FIND_PAGE + 'list.html?k=' + sh.token;
+  const copyOf = o => JSON.parse(JSON.stringify(o));
+  const missing = m => /function|does not exist|schema cache|Could not find/i.test(m || '');
+
+  /* put the Seating tables into the sheet, so the celebrant sees them */
+  function linkTables() {
+    if (!tablesOk) return;
+    const D = sh.doc, ids = new Set(tables.map(t => String(t.id)));
+    D.tables = D.tables.filter(t => !t.tid || ids.has(t.tid) || D.guests.some(g => g.t === t.k));
+    D.tables.forEach(t => { if (t.tid && !ids.has(t.tid)) t.tid = ''; });
+    tables.forEach(t => {
+      const tid = String(t.id), name = tlabel(t).slice(0, 40), seats = +t.seats || 8;
+      let row = D.tables.find(x => x.tid === tid) || D.tables.find(x => !x.tid && low(x.name) === low(name));
+      if (!row) D.tables.push({ k: 't_' + tid.slice(0, 38), tid, name, seats });
+      else Object.assign(row, { tid, name, seats });
+    });
+  }
+  async function refreshSheet() {
+    const e = evo(); if (!e || !L || sheetBusy || isOffline()) return;
+    if (sh && JSON.stringify(sh.doc) !== JSON.stringify(sh.base)) return saveSheet();
+    sheetBusy = true;
+    const { data, error } = await sb.rpc('sheet_admin_get', { p_event: e.id });
+    sheetBusy = false;
+    if (!evo() || String(evo().id) !== String(e.id)) return;
+    if (error || !data) { sheetErr = error && missing(error.message) ? 'Run hall-sheet.sql in Supabase once, then press Refresh.' : (error ? error.message : 'Could not load the guest list.'); sh = null; renderList(); return; }
+    const changed = !sh || sh.version !== data.version || sh.open !== data.open || sh.token !== data.token;
+    const doc = HALL.sheetNorm(data.doc);
+    sheetErr = ''; sh = { token: data.token, open: data.open, version: data.version, base: doc, doc: copyOf(doc) };
+    linkTables();
+    const linked = JSON.stringify(sh.doc) !== JSON.stringify(sh.base);
+    if (changed) afterSheet();
+    if (linked) await saveSheet();
+  }
+  async function saveSheet() {
+    const e = evo(); if (!e || !sh || sheetBusy) return;
+    sheetBusy = true;
+    const mine = sh;
+    for (let i = 0; i < 4; i++) {
+      const sent = copyOf(mine.doc);
+      const { data, error } = await sb.rpc('sheet_admin_save', { p_event: e.id, p_doc: sent, p_version: mine.version });
+      if (error || !data) { say('The guest list is not saved yet'); break; }
+      mine.version = data.version;
+      if (data.ok) { mine.base = sent; if (JSON.stringify(mine.doc) === JSON.stringify(sent)) break; continue; }
+      const server = HALL.sheetNorm(data.doc);   /* the celebrant typed at the same time: keep both */
+      mine.doc = HALL.sheetMerge(mine.base, mine.doc, server); mine.base = server;
+    }
+    sheetBusy = false;
+    if (sh === mine) afterSheet();
+  }
+  function afterSheet() {
+    if (!L) return;
+    if (!drag) { renderCanvas(); renderTables(); if (!$('#hmInsp').contains(document.activeElement)) renderInsp(); }
+    if (!$('#hmList').contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') renderList();
+  }
+
+  const newTables = () => sh ? sh.doc.tables.filter(t => !t.tid) : [];
+  function renderList() {
+    const box = $('#hmList'), note = $('#hmNew');
+    const fresh = newTables();
+    note.innerHTML = fresh.length ? `<div class="hm-note"><span>The celebrant added <b>${fresh.length}</b> new table${fresh.length > 1 ? 's' : ''}.</span><button class="btn btn-acc btn-sm" type="button" data-hm="mktables">Put on my map</button></div>` : '';
+    const title = `<h3>Celebrant's guest list</h3><p class="muted">Send her the link. She types everyone who is coming, table by table, like a spreadsheet. It shows here and on your map, and you arrange them.</p>`;
+    if (!sh) { box.innerHTML = title + `<p style="margin-top:8px;font-weight:600">${E(sheetErr || 'Loading...')}</p><button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>`; return; }
+    const G = sh.doc.guests.filter(g => g.name.trim()), total = G.reduce((a, g) => a + 1 + g.plus, 0);
+    const known = new Set(sh.doc.tables.map(t => t.k));
+    const options = g => sh.doc.tables.map(t => `<option value="${E(t.k)}"${g.t === t.k ? ' selected' : ''}>${E(t.name)}</option>`).join('') + `<option value=""${known.has(g.t) ? '' : ' selected'}>No table</option>`;
+    const card = (t, list) => {
+      const n = list.reduce((a, g) => a + 1 + g.plus, 0);
+      return `<div class="hm-card"><h4><span>${E(t.name)}</span><small class="${t.k && n > t.seats ? 'hm-over' : 'muted'}">${t.k ? n + ' of ' + t.seats : n}</small></h4>
+        ${t.k && !t.tid ? '<p class="muted">New table, not on your map yet.</p>' : ''}
+        ${list.map(g => `<div class="hm-g1"><span>${E(g.name)}${g.plus ? ' <b>+' + g.plus + '</b>' : ''}<small>${E([g.phone, g.note].filter(Boolean).join(' · '))}</small></span><select class="in" data-move="${E(g.k)}" aria-label="Move ${E(g.name)}">${options(g)}</select><button class="btn btn-line btn-sm" type="button" data-hm="rmg:${E(g.k)}" aria-label="Remove ${E(g.name)}">&times;</button></div>`).join('')}
+        <input class="in" data-addg="${E(t.k)}" maxlength="60" placeholder="Add a name and press Enter" style="width:100%;margin-top:8px"></div>`;
+    };
+    const loose = G.filter(g => !known.has(g.t));
+    box.innerHTML = title + `<p class="muted hq-link" style="margin-top:8px">${E(sheetUrl())}</p>
+      <div class="hm-act" style="margin-top:8px"><button class="btn btn-acc btn-sm" type="button" data-hm="wa">Send on WhatsApp</button>
+        <button class="btn btn-line btn-sm" type="button" data-hm="copylist">Copy link</button>
+        <a class="btn btn-line btn-sm" target="_blank" rel="noopener noreferrer" href="${E(sheetUrl())}">Open the sheet</a>
+        <button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>
+        <button class="btn btn-line btn-sm" type="button" data-hm="lock">${sh.open ? 'Stop her editing' : 'Allow editing again'}</button>
+        <button class="btn btn-line btn-sm" type="button" data-hm="newlink">New link</button>
+        <button class="btn btn-line btn-sm" type="button" data-hm="listcsv">Download Excel (CSV)</button></div>
+      <p style="margin-top:10px;font-weight:600">${total} people on her list${loose.length ? ', ' + loose.length + ' not on a table' : ''}.${sh.open ? '' : ' Editing is closed.'}</p>
+      <p class="muted">Anyone who has the link can see and change the names and phone numbers, so send it only to the celebrant.</p>
+      <div class="hm-sheets">${sh.doc.tables.map(t => card(t, G.filter(g => g.t === t.k))).join('')}${loose.length || !sh.doc.tables.length ? card({ k: '', name: 'No table yet', seats: 0 }, loose) : ''}</div>`;
+  }
+
+  async function makeTables() {
+    const e = evo(); if (!e || !sh) return;
+    msg('Creating the new tables...');
+    for (const row of newTables()) {
+      const had = new Set(tables.map(t => String(t.id)));
+      const r1 = await sb.rpc('seating_save_table', { p_event: e.id, p_id: null, p_name: row.name, p_seats: row.seats, p_side: '', p_shape: 'round' });
+      if (r1.error) { msg(r1.error.message); break; }
+      const r2 = await sb.rpc('seating_load', { p_event: e.id });
+      if (r2.error) { msg(r2.error.message); break; }
+      tables = r2.data.tables || []; tablesOk = true;
+      const made = tables.find(t => !had.has(String(t.id)));
+      if (made) { const now = sh.doc.tables.find(t => t.k === row.k); if (now) now.tid = String(made.id); }
+      msg('');
+    }
+    remember(); placeAll(); setDirty(); linkTables(); await saveSheet(); renderAll();
+    if (!$('#hmMsg').textContent) msg('Tables added. Drag them where you want, then press Save hall map.');
+  }
+
+  function csvFile(name, rows) {
+    const cell = v => { v = String(v ?? ''); if (/^[=@]|^[+\-](?!\d)/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    saveBlob(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }), name);
+  }
+  function downloadSizes() {
+    const rows = [['Item', 'Name', 'Width (m)', 'Length (m)', 'Height (m)', 'Centre from left wall (m)', 'Centre from top wall (m)', 'Walk from entrance (m)'], ['Hall', evo().title, L.w, L.h, L.ceil, '', '', '']];
+    L.items.forEach(i => { const p = i.type === 'table' ? HALL.plan(L, i.id) : null; rows.push([HALL.TYPES[i.type].name, i.label, +i.w.toFixed(2), +i.h.toFixed(2), +i.t.toFixed(2), +i.x.toFixed(2), +i.y.toFixed(2), p && !p.fallback ? +p.len.toFixed(1) : '']); });
+    csvFile('hall-measurements-' + evo().slug + '.csv', rows);
+  }
+  function downloadPicture() {
+    const px = Math.min(120, 3600 / Math.max(L.w, L.h)), img = new Image();
+    img.onload = async () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0); saveBlob(await toPng(c), 'hall-map-' + evo().slug + '.png'); say('Picture downloaded'); };
+    img.onerror = () => say('Could not make the picture on this device');
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(HALL.svg(L, { px, measure: L.measure, occupancy: counts() }));
+  }
+  async function listAction(a, arg) {
+    if (a === 'refreshlist') { await refreshTables(); await refreshSheet(); return renderList(); }
+    if (!sh) return;
+    const e = evo();
+    if (a === 'wa') return window.open('https://wa.me/?text=' + encodeURIComponent('Please fill in the guest list for ' + e.title + ' here: ' + sheetUrl()), '_blank', 'noopener');
+    if (a === 'copylist') { try { await navigator.clipboard.writeText(sheetUrl()); say('Link copied'); } catch (x) { window.prompt('Copy this link:', sheetUrl()); } return; }
+    if (a === 'lock' || a === 'newlink') {
+      if (a === 'newlink' && !confirm('Make a new link? The old link will stop working.')) return;
+      const { data, error } = await sb.rpc('sheet_admin_set', { p_event: e.id, p_open: a === 'lock' ? !sh.open : sh.open, p_new_link: a === 'newlink' });
+      if (error) return say(error.message);
+      sh.token = data.token; sh.open = data.open; return renderList();
+    }
+    if (a === 'listcsv') return csvFile('guest-list-' + e.slug + '.csv', [['Table', 'Name', 'Phone', 'Extra people', 'Note']].concat(sh.doc.guests.filter(g => g.name.trim()).map(g => [(sh.doc.tables.find(t => t.k === g.t) || {}).name || '', g.name, g.phone, g.plus, g.note])));
+    if (a === 'mktables') return makeTables();
+    if (a === 'rmg') {
+      const g = sh.doc.guests.find(x => x.k === arg); if (!g || !confirm('Remove ' + g.name + ' from the list?')) return;
+      sh.doc.guests = sh.doc.guests.filter(x => x !== g); renderList(); return saveSheet();
+    }
+  }
+  sec.addEventListener('change', e => {
+    const k = e.target.dataset.move; if (!k || !sh) return;
+    const g = sh.doc.guests.find(x => x.k === k); if (!g) return;
+    g.t = e.target.value; e.target.blur(); renderList(); renderCanvas(); renderTables(); renderInsp(); saveSheet();
+  });
+  sec.addEventListener('keydown', async e => {
+    const t = e.target.dataset.addg;
+    if (t === undefined || e.key !== 'Enter' || !sh || !e.target.value.trim()) return;
+    e.preventDefault();
+    sh.doc.guests.push({ k: HALL.newKey(), t, name: e.target.value.trim().slice(0, 60), phone: '', plus: 0, note: '' });
+    e.target.blur(); renderList(); renderCanvas(); renderTables(); renderInsp();
+    const again = $$('[data-addg]').find(i => i.dataset.addg === t); if (again) again.focus();
+    saveSheet();
+  });
 
   /* ---------- clicks ---------- */
   sec.addEventListener('click', e => {
@@ -182,82 +454,96 @@
     const [a, arg] = b.dataset.hm.split(/:(.*)/);
     if (a === 'save') return save();
     if (a === 'reload') { if (dirty && !confirm('Throw away your unsaved changes?')) return; return loadHall(); }
+    if (a === 'tolist') return $('#hmList').scrollIntoView({ behavior: 'smooth' });
+    if (['refreshlist', 'wa', 'copylist', 'lock', 'newlink', 'listcsv', 'mktables', 'rmg'].includes(a)) return listAction(a, arg);
     if (!L) return;
     const it = cur();
-    if (a === 'add') {
+    if (a === 'undo') {
+      if (!undo.length) return;
+      L = HALL.norm(JSON.parse(undo.pop())); lastKey = ''; syncTables(); if (!cur()) sel = null; setDirty(); return renderAll();
+    }
+    if (a === 'tilt') { tilted = !tilted; if (tilted) sel = null; return renderAll(); }
+    if (a === 'picture') return downloadPicture();
+    if (a === 'sizes') return downloadSizes();
+    if (a === 'measure') { remember(); L.measure = !L.measure; }
+    else if (a === 'add') {
       const T = HALL.TYPES[arg]; if (!T) return;
-      const n = { id: newId(), type: arg, x: L.w / 2, y: L.h / 2, w: T.w, h: T.h, rot: 0, color: '', label: '', tableId: '', shape: '', seats: 0, side: '' };
+      remember(); tilted = false;
+      /* things that sit on the floor or hang above may overlap others; furniture looks for a free place */
+      const p = T.blocks ? findSpot(T.w, T.h, L.w / 2, L.h / 2) : { x: L.w / 2, y: L.h / 2 };
+      const n = HALL.norm({ w: L.w, h: L.h, items: [{ id: newId(), type: arg, x: p.x, y: p.y }] }).items[0];
       L.items.push(n); sel = n.id;
     } else if (a === 'place') {
       const t = tables.find(x => String(x.id) === arg); if (!t) return;
-      sel = placeTable(t, L.w / 2, L.h / 2).id;
-    } else if (a === 'placeall') {
-      const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId));
-      const stg = L.items.find(i => i.type === 'stage');
-      let x = 3, y = (stg ? stg.y + stg.h / 2 : 1) + 3.2, rowH = 0;
-      tables.filter(t => !placed.has(String(t.id))).forEach(t => {
-        const shape = t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', z = HALL.tableSize(shape, t.seats);
-        if (x + z.w > L.w - 2) { x = 3; y += rowH + 2.4; rowH = 0; }
-        placeTable(t, x + z.w / 2, y + z.h / 2); x += z.w + 2.4; rowH = Math.max(rowH, z.h);
-      });
-      sel = null;
-    } else if (!it) return;
-    else if (a === 'rot') it.rot = (Math.round(it.rot) + 15) % 360;
-    else if (a === 'resetcolor') it.color = '';
-    else if (a === 'dup') { const c = Object.assign({}, it, { id: newId(), x: clamp(it.x + 1, 0, L.w), y: clamp(it.y + 1, 0, L.h) }); L.items.push(c); sel = c.id; }
-    else if (a === 'del') { L.items = L.items.filter(i => i !== it); sel = null; }
+      remember();
+      const z = HALL.tableSize(t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', t.seats), p = findSpot(z.w, z.h, L.w / 2, L.h / 2);
+      sel = placeTable(t, p.x, p.y).id;
+    } else if (a === 'placeall') { remember(); placeAll(); sel = null; }
+    else if (a === 'styleall') { remember(); L.items.forEach(i => { if (i.type === 'table') Object.assign(i, { color: '', chair: '', flower: '', fc: '' }); }); }
+    else if (!it) return;
+    else if (a === 'rot') { remember(); it.rot = (Math.round(it.rot) + 15) % 360; }
+    else if (a === 'resetstyle') { remember(); Object.assign(it, { color: '', chair: '', flower: '', fc: '' }); }
+    else if (a === 'dup') { remember(); const c = Object.assign({}, it, { id: newId(), x: clamp(it.x + 1, 0, L.w), y: clamp(it.y + 1, 0, L.h) }); L.items.push(c); sel = c.id; }
+    else if (a === 'del') { remember(); L.items = L.items.filter(i => i !== it); sel = null; }
+    else return;
     setDirty(); renderAll();
   });
 
   /* ---------- typing in settings and inspector ---------- */
+  const HALL_BOXES = { hmW: ['w', 6, 100], hmH: ['h', 6, 100], hmCeil: ['ceil', 2, 20], hmStep: ['step', 0.4, 1] };
+  const HALL_PICKS = { hmFloor: 'floor', hmWall: 'wall', hmP1: 'p1', hmP2: 'p2', hmStyle: 'floorStyle', hmChair: 'chair', hmCloth: 'cloth', hmFlower: 'flower', hmFc: 'fc' };
+  const ITEM_BOXES = { hiW: ['w', 0.2, 100], hiH: ['h', 0.2, 100], hiT: ['t', 0, 20] };
+  const ITEM_PICKS = { hiColor: 'color', hiChair: 'chair', hiFlower: 'flower', hiFc: 'fc' };
   sec.addEventListener('input', e => {
     if (!L) return;
-    const t = e.target, id = t.id, it = cur();
-    if (id === 'hmW' || id === 'hmH') { if (!(+t.value >= 6)) return; L[id === 'hmW' ? 'w' : 'h'] = Math.min(100, +t.value); }
-    else if (id === 'hmFloor') L.floor = t.value; else if (id === 'hmWall') L.wall = t.value;
-    else if (id === 'hmP1') L.p1 = t.value; else if (id === 'hmP2') L.p2 = t.value;
-    else if (id === 'hmSnap') L.snap = t.checked; else if (id === 'hmGrid') L.grid = t.checked;
-    else if (it && id === 'hiLabel') it.label = t.value.slice(0, 40);
-    else if (it && id === 'hiW') it.w = clamp(+t.value || it.w, 0.2, 100);
-    else if (it && id === 'hiH') it.h = clamp(+t.value || it.h, 0.2, 100);
-    else if (it && id === 'hiRot') it.rot = (+t.value || 0) % 360;
-    else if (it && id === 'hiColor') it.color = t.value;
-    else if (it && id === 'hiShape') { it.shape = t.value; const z = HALL.tableSize(it.shape, it.seats || 8); it.w = z.w; it.h = z.h; $('#hiW').value = +z.w.toFixed(2); $('#hiH').value = +z.h.toFixed(2); }
+    const t = e.target, id = t.id, it = cur(), key = id + (id.startsWith('hi') ? sel : '');
+    if (HALL_BOXES[id]) { const [p, lo, hi] = HALL_BOXES[id]; if (!(+t.value >= lo)) return; remember(key); L[p] = Math.min(hi, +t.value); if (p === 'w' || p === 'h') L.items.forEach(i => { i.x = Math.min(i.x, L.w); i.y = Math.min(i.y, L.h); }); }
+    else if (HALL_PICKS[id]) { remember(key); L[HALL_PICKS[id]] = t.value; }
+    else if (id === 'hmSnap' || id === 'hmGrid') { remember(); L[id === 'hmSnap' ? 'snap' : 'grid'] = t.checked; }
+    else if (!it) return;
+    else if (id === 'hiLabel') { remember(key); it.label = t.value.slice(0, 40); }
+    else if (ITEM_BOXES[id]) { const [p, lo, hi] = ITEM_BOXES[id]; if (t.value === '' || !(+t.value >= lo)) return; remember(key); it[p] = Math.min(hi, +t.value); }
+    else if (id === 'hiRot') { remember(key); it.rot = (+t.value || 0) % 360; }
+    else if (ITEM_PICKS[id]) { remember(key); it[ITEM_PICKS[id]] = t.value; }
+    else if (id === 'hiRound') { remember(); it.shape = t.checked ? 'round' : ''; }
+    else if (id === 'hiShape') { remember(); it.shape = t.value; const z = HALL.tableSize(it.shape, it.seats || 8); it.w = z.w; it.h = z.h; $('#hiW').value = +z.w.toFixed(2); $('#hiH').value = +z.h.toFixed(2); }
     else return;
     setDirty(); renderCanvas();
   });
 
   /* ---------- drag on the map ---------- */
   const stage = $('#hmStage');
-  let drag = null;
   const wpt = e => { const s = stage.querySelector('svg'), p = s.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(s.getScreenCTM().inverse()); };
   stage.addEventListener('pointerdown', e => {
-    if (!L) return;
+    if (!L || tilted) return;
+    lastKey = '';
     const g = e.target.closest('[data-id]'), id = g ? g.dataset.id : null;
     if (id !== sel) { sel = id; renderCanvas(); renderInsp(); }
     if (!id) return;
     const it = cur(), p = wpt(e);
-    drag = { id, ox: it.x - p.x, oy: it.y - p.y, moved: false };
+    drag = { id, ox: it.x - p.x, oy: it.y - p.y, moved: false, sx: e.clientX, sy: e.clientY };
     stage.setPointerCapture(e.pointerId); e.preventDefault();
   });
   stage.addEventListener('pointermove', e => {
     if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     const it = L.items.find(i => i.id === drag.id); if (!it) return;
+    if (!drag.moved) remember();
     const p = wpt(e); let x = p.x + drag.ox, y = p.y + drag.oy;
     if (L.snap) { x = Math.round(x * 4) / 4; y = Math.round(y * 4) / 4; }
     it.x = clamp(x, 0, L.w); it.y = clamp(y, 0, L.h); drag.moved = true;
     const g = stage.querySelector('[data-id="' + (window.CSS && CSS.escape ? CSS.escape(drag.id) : drag.id) + '"]');
     if (g) g.setAttribute('transform', HALL.tf(it));
   });
-  const endDrag = () => { if (drag && drag.moved) { setDirty(); renderInsp(); } drag = null; };
+  const endDrag = () => { const moved = drag && drag.moved; drag = null; if (moved) { setDirty(); renderCanvas(); renderInsp(); } };
   stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag);
 
   document.addEventListener('keydown', e => {
     if (sec.hidden || !L || !sel || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     const it = cur(); if (!it) return;
     const k = e.key, step = e.shiftKey ? 1 : 0.25;
-    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); L.items = L.items.filter(i => i !== it); sel = null; }
-    else if (k.startsWith('Arrow')) { e.preventDefault(); it.x = clamp(it.x + (k === 'ArrowRight' ? step : k === 'ArrowLeft' ? -step : 0), 0, L.w); it.y = clamp(it.y + (k === 'ArrowDown' ? step : k === 'ArrowUp' ? -step : 0), 0, L.h); }
+    if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); remember(); L.items = L.items.filter(i => i !== it); sel = null; }
+    else if (k.startsWith('Arrow')) { e.preventDefault(); remember('arrow' + sel); it.x = clamp(it.x + (k === 'ArrowRight' ? step : k === 'ArrowLeft' ? -step : 0), 0, L.w); it.y = clamp(it.y + (k === 'ArrowDown' ? step : k === 'ArrowUp' ? -step : 0), 0, L.h); }
     else return;
     setDirty(); renderAll();
   });
@@ -340,6 +626,11 @@
     const s = [e && e.id, e && e.slug, on, hasSaved, sqlMissing].join('|');
     if (s !== sig) { sig = s; paintQr(); }
   }, 1500);
-  const evSel = $('#evSel'); if (evSel) evSel.addEventListener('change', () => { sel = null; sig = ''; });
+  setInterval(() => {   /* pick up what the celebrant types, and RSVP changes */
+    if (sec.hidden || document.hidden || !L || !seatingOn()) return;
+    if (!drag && occSig !== JSON.stringify(counts())) afterSheet();
+    refreshSheet();
+  }, 8000);
+  const evSel = $('#evSel'); if (evSel) evSel.addEventListener('change', () => { sel = null; sig = ''; sh = null; });
   $$('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
 })();
