@@ -319,7 +319,7 @@
     const { data, error } = await sb.rpc('sheet_admin_get', { p_event: e.id });
     sheetBusy = false;
     if (!evo() || String(evo().id) !== String(e.id)) return;
-    if (error || !data) { sheetErr = error && missing(error.message) ? 'Run hall-sheet.sql in Supabase once, then press Refresh.' : (error ? error.message : 'Could not load the guest list.'); sh = null; renderList(); return; }
+    if (error || !data) { sheetErr = error ? (missing(error.message) ? 'The guest list is not ready in Supabase. Run hall-sheet.sql once, then press Refresh. Supabase says: ' : 'Supabase says: ') + error.message : 'Could not load the guest list (no answer).'; sh = null; renderList(); return; }
     const changed = !sh || sh.version !== data.version || sh.open !== data.open || sh.token !== data.token;
     const doc = HALL.sheetNorm(data.doc);
     sheetErr = ''; sh = { token: data.token, open: data.open, version: data.version, base: doc, doc: copyOf(doc) };
