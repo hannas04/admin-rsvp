@@ -316,7 +316,9 @@
     const e = evo(); if (!e || !L || sheetBusy || isOffline()) return;
     if (sh && JSON.stringify(sh.doc) !== JSON.stringify(sh.base)) return saveSheet();
     sheetBusy = true;
-    const { data, error } = await sb.rpc('sheet_admin_get', { p_event: e.id });
+    let data, error;
+    try { ({ data, error } = await sb.rpc('sheet_admin_get', { p_event: e.id })); }
+    catch (x) { error = { message: 'No connection. Press Refresh.' }; }
     sheetBusy = false;
     if (!evo() || String(evo().id) !== String(e.id)) return;
     if (error || !data) { sheetErr = error ? (missing(error.message) ? 'The guest list is not ready in Supabase. Run hall-sheet.sql once, then press Refresh. Supabase says: ' : 'Supabase says: ') + error.message : 'Could not load the guest list (no answer).'; sh = null; renderList(); return; }
@@ -334,7 +336,9 @@
     const mine = sh;
     for (let i = 0; i < 4; i++) {
       const sent = copyOf(mine.doc);
-      const { data, error } = await sb.rpc('sheet_admin_save', { p_event: e.id, p_doc: sent, p_version: mine.version });
+      let data, error;
+      try { ({ data, error } = await sb.rpc('sheet_admin_save', { p_event: e.id, p_doc: sent, p_version: mine.version })); }
+      catch (x) { error = x; }
       if (error || !data) { say('The guest list is not saved yet'); break; }
       mine.version = data.version;
       if (data.ok) { mine.base = sent; if (JSON.stringify(mine.doc) === JSON.stringify(sent)) break; continue; }

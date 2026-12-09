@@ -548,7 +548,7 @@ function onLive(p){
     const i=R.findIndex(r=>r.id===p.new.id);
     if(i>=0){R[i]=Object.assign({},R[i],p.new);gateStats();return}
   }
-  clearTimeout(onLive.t);onLive.t=setTimeout(()=>load(true),1500);
+  if(onLive.t)return;onLive.t=setTimeout(()=>{onLive.t=0;load(true)},5000);
 }
 $('#evAso').onclick=async()=>{
   if(!EV)return;
@@ -1288,6 +1288,6 @@ boot();
 <script src="scanners-module.js?v=2"></script>
 <script src="backup-module.js?v=1"></script>
 <script src="hall-render.js?v=2"></script>
-<script src="hall-module.js?v=2"></script>
+<script src="hall-module.js?v=3"></script>
 </body>
 </html>
