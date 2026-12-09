@@ -6,8 +6,8 @@
    3. a "Seat finder QR" for the hall door, shown on Overview and in the Hall map tab.
    Needs hall.sql (already run before), hall-sheet.sql (run once for the guest list) and
    hall-render.js loaded BEFORE this file:
-       <script src="hall-render.js?v=2"></script>
-       <script src="hall-module.js?v=2"></script>
+       <script src="hall-render.js?v=3"></script>
+       <script src="hall-module.js?v=3"></script>
 */
 (function () {
   'use strict';
@@ -259,7 +259,7 @@
     if (!quiet) msg('Loading...');
     let h, s;
     try { [h, s] = await Promise.all([sb.rpc('hall_load', { p_event: e.id }), sb.rpc('seating_load', { p_event: e.id })]); }
-    catch (x) { msg('Could not load. Check your connection, then press Reload.'); return; }
+    catch (x) { if (my === seq) msg('Could not load. Check your connection, then press Reload.'); return; }
     if (my !== seq || !evo() || String(evo().id) !== id) return;
     sqlMissing = false;
     if (h.error) {
@@ -274,23 +274,35 @@
   }
   async function refreshTables() {
     const e = evo(); if (!e || !L) return;
-    const { data, error } = await sb.rpc('seating_load', { p_event: e.id });
-    if (error || !data || !evo() || String(evo().id) !== String(e.id)) return;
-    const before = JSON.stringify(tables);
-    tablesOk = true; tables = data.tables || [];
-    if (JSON.stringify(tables) !== before) { syncTables(); renderAll(); }
+    try {
+      const { data, error } = await sb.rpc('seating_load', { p_event: e.id });
+      if (error || !data || !evo() || String(evo().id) !== String(e.id)) return;
+      const before = JSON.stringify(tables);
+      tablesOk = true; tables = data.tables || [];
+      if (JSON.stringify(tables) !== before) { syncTables(); renderAll(); }
+    } catch (x) {
+      if (tablesOk) return;
+      tablesOk = false;
+      if ($('#v-hall') && !$('#v-hall').hidden) renderTables();
+    }
   }
   async function save() {
     const e = evo(); if (!L || !e) return;
     syncTables();
     const b = $('#hmSave'); b.disabled = true; msg('Saving...');
-    const { error } = await sb.rpc('hall_save', { p_event: e.id, p_layout: L });
-    b.disabled = false;
-    if (error) { msg(/function|does not exist|schema cache|Could not find/i.test(error.message || '') ? 'Run hall.sql in Supabase first.' : error.message); return say('Could not save the hall map'); }
-    hasSaved = true; sqlMissing = false; sig = ''; setDirty(false);
-    const blocked = L.items.filter(i => i.type === 'table' && (HALL.plan(L, i.id) || {}).fallback).map(i => i.label);
-    msg('Saved. Guests who scan the door QR now see this map.' + (blocked.length ? ' Warning: no clear walking path to ' + blocked.join(', ') + '. Open an aisle and save again.' : ''));
-    say('Hall map saved');
+    try {
+      const { error } = await sb.rpc('hall_save', { p_event: e.id, p_layout: L });
+      if (error) { msg(/function|does not exist|schema cache|Could not find/i.test(error.message || '') ? 'Run hall.sql in Supabase first.' : error.message); say('Could not save the hall map'); return; }
+      hasSaved = true; sqlMissing = false; sig = ''; setDirty(false);
+      const blocked = L.items.filter(i => i.type === 'table' && (HALL.plan(L, i.id) || {}).fallback).map(i => i.label);
+      msg('Saved. Guests who scan the door QR now see this map.' + (blocked.length ? ' Warning: no clear walking path to ' + blocked.join(', ') + '. Open an aisle and save again.' : ''));
+      say('Hall map saved');
+    } catch (x) {
+      msg('Could not save. Check your connection, then try Save hall map again.');
+      say('Could not save the hall map');
+    } finally {
+      b.disabled = false;
+    }
   }
 
   /* ================================================================== CELEBRANT'S GUEST LIST */
@@ -334,19 +346,22 @@
     const e = evo(); if (!e || !sh || sheetBusy) return;
     sheetBusy = true;
     const mine = sh;
-    for (let i = 0; i < 4; i++) {
-      const sent = copyOf(mine.doc);
-      let data, error;
-      try { ({ data, error } = await sb.rpc('sheet_admin_save', { p_event: e.id, p_doc: sent, p_version: mine.version })); }
-      catch (x) { error = x; }
-      if (error || !data) { say('The guest list is not saved yet'); break; }
-      mine.version = data.version;
-      if (data.ok) { mine.base = sent; if (JSON.stringify(mine.doc) === JSON.stringify(sent)) break; continue; }
-      const server = HALL.sheetNorm(data.doc);   /* the celebrant typed at the same time: keep both */
-      mine.doc = HALL.sheetMerge(mine.base, mine.doc, server); mine.base = server;
+    try {
+      for (let i = 0; i < 4; i++) {
+        const sent = copyOf(mine.doc);
+        let data, error;
+        try { ({ data, error } = await sb.rpc('sheet_admin_save', { p_event: e.id, p_doc: sent, p_version: mine.version })); }
+        catch (x) { error = x; }
+        if (error || !data) { say('The guest list is not saved yet'); break; }
+        mine.version = data.version;
+        if (data.ok) { mine.base = sent; if (JSON.stringify(mine.doc) === JSON.stringify(sent)) break; continue; }
+        const server = HALL.sheetNorm(data.doc);   /* the celebrant typed at the same time: keep both */
+        mine.doc = HALL.sheetMerge(mine.base, mine.doc, server); mine.base = server;
+      }
+    } finally {
+      sheetBusy = false;
+      if (sh === mine) afterSheet();
     }
-    sheetBusy = false;
-    if (sh === mine) afterSheet();
   }
   function afterSheet() {
     if (!L) return;

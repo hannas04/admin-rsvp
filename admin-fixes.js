@@ -391,7 +391,7 @@
       navigator.serviceWorker.ready.then(r => { if (r.active) r.active.postMessage({ type: 'precache', urls }); }).catch(() => {});
     };
     window.__gatePrecache = send;
-    navigator.serviceWorker.register('sw.js?v=8').then(() => {
+    navigator.serviceWorker.register('sw.js?v=9').then(() => {
       const go = () => setTimeout(send, 2500);
       if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
     }).catch(e => console.warn('Offline page support not started:', e));

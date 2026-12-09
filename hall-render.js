@@ -74,13 +74,15 @@
       chair: CHAIRS[L.chair] ? L.chair : 'gold', cloth: col(L.cloth, '#fffaf5'), flower: FLOWERS[L.flower] ? L.flower : 'rose', fc: col(L.fc, '#e0567f'),
       grid: L.grid === true, snap: L.snap !== false, measure: L.measure === true, items: [] };
     (Array.isArray(L.items) ? L.items : []).slice(0, 400).forEach((r, i) => {
-      if (!r || !Object.prototype.hasOwnProperty.call(TYPES, r.type)) return;
-      const D = TYPES[r.type], tb = r.type === 'table';
+      if (!r || typeof r !== 'object') return;
+      const savedType = String(r.type || '');
+      const type = Object.prototype.hasOwnProperty.call(TYPES, savedType) ? savedType : 'custom';
+      const D = TYPES[type], tb = type === 'table';
       const shape = SHAPES.includes(r.shape) ? r.shape : 'round';
       const seats = clamp(Math.round(num(r.seats, 0)), 0, 60);
       const sz = tb ? tableSize(shape, seats || 8) : { w: D.w, h: D.h };
       n.items.push({
-        id: String(r.id || 'i' + i).replace(/[^\w-]/g, '').slice(0, 60) || 'i' + i, type: r.type,
+        id: String(r.id || 'i' + i).replace(/[^\w-]/g, '').slice(0, 60) || 'i' + i, type,
         x: clamp(num(r.x, n.w / 2), 0, n.w), y: clamp(num(r.y, n.h / 2), 0, n.h),
         w: clamp(num(r.w, sz.w), 0.2, 100), h: clamp(num(r.h, sz.h), 0.2, 100), t: clamp(num(r.t, D.t), 0, 20),
         rot: num(r.rot, 0) % 360, color: col(r.color, ''), label: String(r.label || '').slice(0, 40),
