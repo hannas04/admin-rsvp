@@ -218,6 +218,7 @@
   }
 
   /* ---------- changing seats (instant on screen, saved in the background) ---------- */
+ 
   async function assign(rows) {
     if (!rows.length) return;
     const prev = rows.map(r => { const g = R.find(x => same(x.id, r.id)); return g && { g, table_id: g.table_id, side: g.side }; });
@@ -228,9 +229,20 @@
       if ('side' in r) g.side = r.side;
     });
     renderSeating();
-    try { await rpc('seat_assign', { p_event: evId(), p_rows: rows }); }
-    catch (e) { prev.forEach(p => { if (p) { p.g.table_id = p.table_id; p.g.side = p.side; } }); renderSeating(); }
+    const CH = 100;                              // small batches: one huge request times out
+    let failedFrom = -1;
+    for (let i = 0; i < rows.length; i += CH) {
+      try { await rpc('seat_assign', { p_event: evId(), p_rows: rows.slice(i, i + CH) }); }
+      catch (e) { failedFrom = i; break; }       // rpc() already showed the error message
+    }
+    if (failedFrom >= 0) {                       // undo only what was NOT saved
+      const bad = new Set(rows.slice(failedFrom).map(r => String(r.id)));
+      prev.forEach(p => { if (p && bad.has(String(p.g.id))) { p.g.table_id = p.table_id; p.g.side = p.side; } });
+      renderSeating();
+      note((rows.length - failedFrom) + ' guests could not be saved. Press the button again.');
+    }
   }
+
   function fits(tableId, g) {
     const t = S.tables.find(x => same(x.id, tableId));
     if (!t) return false;
