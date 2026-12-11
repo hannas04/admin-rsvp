@@ -131,7 +131,7 @@
       seats = arr(se); waiters = arr(wa);
       orders = od.error ? [] : arr(od.data);
       byRef = new Map(orders.map(o => [o.ref, o]));
-      loadedFor = id; msg(''); render(); paintDot();
+   loadedFor = id; if (!quiet) msg(''); render(); paintDot();
     } catch (e) { if (my === seq) msg(e.message); }
   }
   setInterval(() => { if (!sec.hidden && !document.hidden && eid() === loadedFor && !busy) load(true); }, 10000);
@@ -341,10 +341,13 @@
     const b = e.target.closest('[data-act]'); if (!b) return;
     const act = b.dataset.act, id = b.dataset.id, w = waiters.find(x => x.id === id), s = seats.find(x => x.id === id);
     if (act === 'reload') return load();
-    if (act === 'gen') return run(async () => {
-      const r = await rpc('food_seats_generate', { p_event: eid(), p_tables: tables.map(t => ({ id: t.id, no: t.no, name: tlabel(t), seats: t.seats })) });
-      msg('Seat codes ready: ' + r.created + ' new' + (r.removed ? ', ' + r.removed + ' removed' : '') + '.');
-    });
+        if (act === 'gen') {
+      if (!confirm('Create seat codes for "' + evo().title + '" (' + tables.length + ' tables)?')) return;
+      return run(async () => {
+        const r = await rpc('food_seats_generate', { p_event: eid(), p_tables: tables.map(t => ({ id: t.id, no: t.no, name: tlabel(t), seats: t.seats })) });
+        msg('Seat codes ready for ' + evo().title + ': ' + r.created + ' new' + (r.removed ? ', ' + r.removed + ' removed' : '') + '.');
+      });
+    }
     if (act === 'printall') return printCards(seats);
     if (act === 'printtable') return printCards(seatsOf(b.dataset.t));
     if (act === 'clearall') {
