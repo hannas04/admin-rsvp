@@ -45,8 +45,7 @@
             <input class="in" id="cLabel" placeholder="e.g. FAMILY" maxlength="20" autocomplete="off"></label>
           <label class="muted">How many cards (1 to 500)
             <input class="in" id="cCount" type="number" min="1" max="500" value="10"></label>
-          <label class="muted">People each card admits (optional, leave as 1 for one card per seat)
-            <input class="in" id="cAdmits" type="number" min="1" max="10" value="1"></label>
+          <input id="cAdmits" type="hidden" value="1">
           <p class="muted" id="cSum" style="font-weight:600;min-height:1.4em"></p>
           <button class="btn btn-acc" id="cMake" type="button">Generate print cards</button>
         </div>
@@ -86,7 +85,7 @@
   const busy = on => {
     working = on;
     $('#cMake').disabled = on;
-    sec.querySelectorAll('[data-print-zip]').forEach(b => { b.disabled = on; });
+    sec.querySelectorAll('[data-print-zip], [data-print-pdf]').forEach(b => { b.disabled = on; });
   };
   const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let tbl = new Map();
@@ -126,19 +125,16 @@
     const sum = $('#cSum'), table = tbl.get($('#cTable').value);
     if (!table) { sum.textContent = ''; return; }
     const seats = +table.seats || 0;
-    const a = Math.max(1, Math.min(10, Math.floor(+$('#cAdmits').value) || 1));
-    if (!countTouched) $('#cCount').value = Math.max(1, Math.floor(seats / a));
-    const n = Math.floor(+$('#cCount').value) || 0, people = n * a, diff = seats - people;
-    const fits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter(k => seats % k === 0);
-    let txt = n + ' card' + (n === 1 ? '' : 's') + ' × ' + a + ' = ' + people + ' people · ' + tname(table) + ' has ' + seats + ' seats. ';
+    if (!countTouched) $('#cCount').value = Math.max(1, seats);
+    const n = Math.floor(+$('#cCount').value) || 0, diff = seats - n;
+    let txt = n + ' card' + (n === 1 ? '' : 's') + ' (1 person each) · ' + tname(table) + ' has ' + seats + ' seats. ';
     if (diff === 0) txt += '✓ Matches exactly.';
-    else if (diff > 0) txt += diff + ' seat' + (diff === 1 ? '' : 's') + ' left empty.' + (fits.length ? ' Admits that divide evenly: ' + fits.join(', ') + '.' : '');
-    else txt += '⚠ Over by ' + (-diff) + '. Reduce the cards or people per card.';
+    else if (diff > 0) txt += diff + ' seat' + (diff === 1 ? '' : 's') + ' left without a card.';
+    else txt += '⚠ Over by ' + (-diff) + ' people.';
     sum.textContent = txt;
     sum.style.color = diff === 0 ? 'var(--ok)' : diff > 0 ? 'var(--warn)' : 'var(--bad)';
   }
   $('#cTable').addEventListener('change', () => { countTouched = false; calc(); });
-  $('#cAdmits').addEventListener('input', () => { countTouched = false; calc(); });
   $('#cCount').addEventListener('input', () => { countTouched = true; calc(); });
   $('#evSel') && $('#evSel').addEventListener('change', () => { tbl = new Map(); countTouched = false; loadTables(); });
   setTimeout(loadTables, 1500);
@@ -193,14 +189,15 @@
     rows.forEach(r => { if (r.batch_label) batches.set(r.batch_label, (batches.get(r.batch_label) || 0) + 1); });
     if (!batches.size) { list.textContent = 'No print batches for this event yet.'; return; }
     list.innerHTML = `<div class="tw"><table style="min-width:0"><thead><tr><th>Batch</th><th>Cards</th><th></th></tr></thead><tbody>${
-      [...batches].map(([name, count]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${count}</td><td><button class="btn btn-line btn-sm" type="button" data-print-zip="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download designer ZIP</button></td></tr>`).join('')
+      [...batches].map(([name, count]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${count}</td><td><button class="btn btn-line btn-sm" type="button" data-print-zip="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download designer ZIP</button> <button class="btn btn-acc btn-sm" type="button" data-print-pdf="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download PDF (1 card per page)</button></td></tr>`).join('')
     }</tbody></table></div>`;
   }
   window.refreshPrintBatches = refreshPrintBatches;
   $('#cRefresh').onclick = refreshPrintBatches;
   $('#cBatches').addEventListener('click', e => {
-    const b = e.target.closest('[data-print-zip]');
-    if (b && !working) downloadZip(b.dataset.printZip);
+    const z = e.target.closest('[data-print-zip]'), p = e.target.closest('[data-print-pdf]');
+    if (z && !working) downloadZip(z.dataset.printZip);
+    if (p && !working) downloadPdf(p.dataset.printPdf);
   });
 
   /* Black on white with a 4-module quiet zone. Returns a canvas; the caller MUST free it. */
@@ -267,6 +264,46 @@
       busy(false);
     }
   };
+
+  /* ---------- 3. PDF: one guest per A4 page ---------- */
+  const JSPDF_URLS = ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
+  async function loadPdf() {
+    if (window.jspdf && window.jspdf.jsPDF) return;
+    for (const u of JSPDF_URLS) { try { await loadScript(u); if (window.jspdf && window.jspdf.jsPDF) return; } catch (e) { /* next */ } }
+    throw new Error('Could not load the PDF tool. Check your internet or ad-blocker and try again.');
+  }
+  async function downloadPdf(l) {
+    if (typeof EV === 'undefined' || !EV) return say('Select an event first.');
+    if (typeof qrcode !== 'function') return say('The QR tool did not load. Reload the page.');
+    const eventId = EV.id, eventSlug = EV.slug, eventTitle = EV.title;
+    busy(true); say('Loading cards...');
+    try {
+      const rows = await fetchBatchRows(eventId, 'ticket_code,name,card_no,table_id', l);
+      if (!rows.length) throw new Error('No cards found for batch ' + l);
+      if (!tbl.size) await loadTables();
+      await loadPdf();
+      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+      const showText = $('#cShow').checked;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i], t = tbl.get(String(r.table_id)), family = t ? tname(t) : '';
+        const c = qrCanvas(r.ticket_code, showText, 12, 4, family);
+        const w = 150, h = w * c.height / c.width;
+        if (i) pdf.addPage();
+        pdf.setFont('helvetica', 'bold'); pdf.setFontSize(20); pdf.setTextColor(42, 22, 32);
+        pdf.text(String(eventTitle), 105, 28, { align: 'center', maxWidth: 180 });
+        pdf.addImage(c.toDataURL('image/png'), 'PNG', (210 - w) / 2, 45, w, h);
+        pdf.setFont('helvetica', 'normal'); pdf.setFontSize(14); pdf.setTextColor(111, 74, 88);
+        const guestName = /-\d{3}$/.test(String(r.name || '')) ? '' : String(r.name || '');
+        pdf.text('Guest ' + (i + 1) + ' of ' + rows.length + (guestName ? ' · ' + guestName : ''), 105, 45 + h + 12, { align: 'center', maxWidth: 180 });
+        c.width = c.height = 0;
+        if (i % 5 === 0) { say('Page ' + (i + 1) + ' of ' + rows.length + '...'); await pause(); }
+      }
+      pdf.save('qr-cards-' + eventSlug + '-' + l + '.pdf');
+      say('Downloaded a PDF with ' + rows.length + ' pages, one guest per page.');
+    } catch (e) {
+      say('Failed: ' + (e.message || e));
+    } finally { busy(false); }
+  }
 
   /* ---------- 2. download zip ---------- */
   async function downloadZip(l) {
