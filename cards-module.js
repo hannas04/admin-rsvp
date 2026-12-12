@@ -44,9 +44,10 @@
           <label class="muted" id="cLabelW" hidden>Batch name (letters, numbers, dash)
             <input class="in" id="cLabel" placeholder="e.g. FAMILY" maxlength="20" autocomplete="off"></label>
           <label class="muted">How many cards (1 to 500)
-            <input class="in" id="cCount" type="number" min="1" max="500" value="100"></label>
-          <label class="muted">People each card admits (1 to 10)
+            <input class="in" id="cCount" type="number" min="1" max="500" value="10"></label>
+          <label class="muted">People each card admits (optional, leave as 1 for one card per seat)
             <input class="in" id="cAdmits" type="number" min="1" max="10" value="1"></label>
+          <p class="muted" id="cSum" style="font-weight:600;min-height:1.4em"></p>
           <button class="btn btn-acc" id="cMake" type="button">Generate print cards</button>
         </div>
       </div>
@@ -117,9 +118,29 @@
       sel.innerHTML = '<option value="">Could not load tables</option><option value="__other">Other (type a batch name)</option>';
     }
     $('#cLabelW').hidden = sel.value !== '__other';
+    calc();
   }
   $('#cTable').addEventListener('change', () => { $('#cLabelW').hidden = $('#cTable').value !== '__other'; });
-  $('#evSel') && $('#evSel').addEventListener('change', () => { tbl = new Map(); loadTables(); });
+  let countTouched = false;
+  function calc() {
+    const sum = $('#cSum'), table = tbl.get($('#cTable').value);
+    if (!table) { sum.textContent = ''; return; }
+    const seats = +table.seats || 0;
+    const a = Math.max(1, Math.min(10, Math.floor(+$('#cAdmits').value) || 1));
+    if (!countTouched) $('#cCount').value = Math.max(1, Math.floor(seats / a));
+    const n = Math.floor(+$('#cCount').value) || 0, people = n * a, diff = seats - people;
+    const fits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter(k => seats % k === 0);
+    let txt = n + ' card' + (n === 1 ? '' : 's') + ' × ' + a + ' = ' + people + ' people · ' + tname(table) + ' has ' + seats + ' seats. ';
+    if (diff === 0) txt += '✓ Matches exactly.';
+    else if (diff > 0) txt += diff + ' seat' + (diff === 1 ? '' : 's') + ' left empty.' + (fits.length ? ' Admits that divide evenly: ' + fits.join(', ') + '.' : '');
+    else txt += '⚠ Over by ' + (-diff) + '. Reduce the cards or people per card.';
+    sum.textContent = txt;
+    sum.style.color = diff === 0 ? 'var(--ok)' : diff > 0 ? 'var(--warn)' : 'var(--bad)';
+  }
+  $('#cTable').addEventListener('change', () => { countTouched = false; calc(); });
+  $('#cAdmits').addEventListener('input', () => { countTouched = false; calc(); });
+  $('#cCount').addEventListener('input', () => { countTouched = true; calc(); });
+  $('#evSel') && $('#evSel').addEventListener('change', () => { tbl = new Map(); countTouched = false; loadTables(); });
   setTimeout(loadTables, 1500);
   const pause = () => new Promise(r => setTimeout(r));
   const toBlob = c => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('The browser could not make a picture. Try a smaller batch or another browser.')), 'image/png'));
@@ -211,7 +232,7 @@
     if (typeof EV === 'undefined' || !EV) return say('Select an event before creating print cards.');
     const tid = $('#cTable').value, table = tbl.get(tid) || null;
     if (!tid) return say('Choose a table first.');
-    const l = label(), n = Math.floor(+$('#cCount').value), a = Math.floor(+$('#cAdmits').value);
+    const l = label(), n = Math.floor(+$('#cCount').value), a = Math.floor(+$('#cAdmits').value) || 1;
     if (!l) return say('Type a batch name first.');
     if (!(n >= 1 && n <= 500)) return say('Cards must be between 1 and 500.');
     if (!(a >= 1 && a <= 10)) return say('Admits must be between 1 and 10.');
