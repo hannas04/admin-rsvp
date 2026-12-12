@@ -180,8 +180,7 @@
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + (j + 4) * cell, oy + (i + 4) * cell, cell, cell);
     const name = tl(t);
     x.fillStyle = '#2a1620'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 95);
-    x.font = '700 44px Arial, sans-serif'; x.fillStyle = '#8f1f4c'; x.fillText('Seat ' + no + ' of ' + total, W / 2, oy + box + 155);
-    if (code) { x.font = '700 34px "Courier New", monospace'; x.fillStyle = '#2a1620'; x.fillText(code, W / 2, oy + box + 205); }
+    if (code) { x.font = '700 34px "Courier New", monospace'; x.fillStyle = '#2a1620'; x.fillText(code, W / 2, oy + box + 150); }
     return c;
   }
   $('#tcSeatPdf').onclick = async () => {
