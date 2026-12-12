@@ -1,17 +1,19 @@
-/* table-cards-module.js : one QR card per table, family name under the QR */
+/* table-cards-module.js : table QR cards, print sheets and designer exports */
 (function () {
   'use strict';
   const side = document.querySelector('.side'), main = document.querySelector('.main'), out = document.getElementById('out');
   if (!side || !main || !out || typeof sb === 'undefined') return;
   const FIND_PAGE = 'https://hannas04.github.io/find-seats/';
-  const JSZIP = ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'];
+  const ZIP_URLS = ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'];
+  const PDF_URLS = ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const evo = () => (typeof EV !== 'undefined' && EV ? EV : null);
-  let tables = [], set = { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, busy = false;
+  let tables = [], set = { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, busy = false, sig = '';
   const tl = t => t.name || 'Table ' + t.no;
   const sideName = s => s === 'groom' ? set.groom_label + "'s side" : s === 'bride' ? set.bride_label + "'s side" : '';
   const link = t => FIND_PAGE + '?e=' + encodeURIComponent(evo().slug) + '&t=' + encodeURIComponent(t.id);
+  const pause = () => new Promise(r => setTimeout(r));
 
   const btn = document.createElement('button');
   btn.className = 'nav'; btn.type = 'button';
@@ -22,14 +24,15 @@
   sec.id = 'v-tcards'; sec.hidden = true;
   sec.innerHTML = `<div class="bar"><div><h2>Table cards</h2><span class="muted" id="tcEv"></span></div>
     <button class="btn btn-line btn-sm" id="tcRef" type="button">Refresh</button></div>
-    <p class="muted" id="tcMsg" style="margin-bottom:12px;font-weight:600"></p>
-    <div class="box"><p class="muted">One QR card per table, with the table name under the QR. Tables come from the Table names / Seating tabs.</p>
-      <div style="display:flex;flex-wrap:wrap;gap:10px;margin:12px 0">
-        <label class="muted">Cards per page<select class="in" id="tcPer" style="width:auto"><option value="2">2 (large)</option><option value="4" selected>4</option><option value="6">6 (small)</option></select></label>
-        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="tcSeats" checked> Show seats</label></div>
+    <p class="muted" id="tcMsg" role="status" style="margin-bottom:12px;font-weight:600"></p>
+    <div class="box"><p class="muted">One QR card per table. Each QR points to its own table, with the table name beneath it. Tables come from the Table names and Seating tabs.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin:12px 0;align-items:flex-end">
+        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="tcSeats" checked> Show number of seats</label>
+        <label class="muted">Cards per page (print sheet)<select class="in" id="tcPer" style="width:auto"><option value="2">2 (large)</option><option value="4" selected>4</option><option value="6">6 (small)</option></select></label></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px">
-        <button class="btn btn-acc" id="tcPrint" type="button">Print all cards (A4)</button>
-        <button class="btn btn-line" id="tcZip" type="button">Download designer ZIP</button></div></div>
+        <button class="btn btn-acc" id="tcPdf" type="button">Download ALL as PDF (1 table per page)</button>
+        <button class="btn btn-line" id="tcPrint" type="button">Print sheet (several per page)</button>
+        <button class="btn btn-line" id="tcZip" type="button">Designer ZIP (one PNG per table)</button></div></div>
     <div class="box" style="margin-top:14px"><h3>Tables</h3><div id="tcList" class="muted">Loading...</div></div>`;
   main.appendChild(sec);
 
@@ -42,19 +45,37 @@
   $$('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
   const msg = t => { $('#tcMsg').textContent = t || ''; };
 
-  async function load() {
-    const ev = evo(); if (!ev) return msg('Select an event first.');
-    $('#tcEv').textContent = 'For ' + ev.title; msg('Loading...');
-    const { data, error } = await sb.rpc('seating_load', { p_event: ev.id });
-    if (error) return msg(error.message);
-    set = Object.assign(set, data.settings || {});
-    tables = (data.tables || []).slice().sort((a, b) => a.no - b.no);
-    msg('');
-    $('#tcList').innerHTML = tables.length ? '<div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th></tr></thead><tbody>' +
-      tables.map(t => `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${t.seats}</td></tr>`).join('') + '</tbody></table></div>' : 'No tables yet. Add them in the Table names tab.';
+  function paint() {
+    $('#tcList').innerHTML = tables.length ? '<div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th><th></th></tr></thead><tbody>' +
+      tables.map(t => `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${E(t.seats)}</td>
+        <td><button class="btn btn-line btn-sm" type="button" data-one="${E(t.id)}">PDF</button> <button class="btn btn-line btn-sm" type="button" data-png="${E(t.id)}">PNG</button></td></tr>`).join('') +
+      '</tbody></table></div>' : 'No tables yet. Add them in the Table names tab.';
   }
-  $('#tcRef').onclick = load;
-  const evSel = document.getElementById('evSel'); if (evSel) evSel.addEventListener('change', () => { tables = []; if (!sec.hidden) load(); });
+  async function load(quiet) {
+    const ev = evo();
+    if (!ev) { tables = []; sig = ''; paint(); return msg('Select an event first.'); }
+    $('#tcEv').textContent = 'For ' + ev.title;
+    if (!quiet) msg('Loading...');
+    try {
+      const { data, error } = await sb.rpc('seating_load', { p_event: ev.id });
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error('No table data was returned.');
+      if (!evo() || String(evo().id) !== String(ev.id)) return;
+      set = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
+      const next = (data.tables || []).slice().sort((a, b) => a.no - b.no);
+      const nextSig = JSON.stringify([next.map(t => [t.id, t.name, t.seats, t.side]), set]);
+      tables = next;
+      if (nextSig !== sig) { sig = nextSig; paint(); }
+      if (!quiet) msg('');
+    } catch (e) {
+      if (!evo() || String(evo().id) !== String(ev.id)) return;
+      msg('Could not load tables: ' + (e.message || e));
+    }
+  }
+  $('#tcRef').onclick = () => load();
+  const evSel = document.getElementById('evSel');
+  if (evSel) evSel.addEventListener('change', () => { tables = []; sig = ''; if (!sec.hidden) load(); else paint(); });
+  setInterval(() => { if (!sec.hidden && !document.hidden && !busy) load(true); }, 10000);
 
   /* ---- print sheet ---- */
   $('#tcPrint').onclick = () => {
@@ -79,13 +100,28 @@
     w.document.close();
   };
 
-  /* ---- designer ZIP: one PNG per table ---- */
-  async function loadZip() {
-    if (window.JSZip) return;
-    for (const u of JSZIP) {
-      try { await new Promise((ok, no) => { const s = document.createElement('script'); const t = setTimeout(() => { s.remove(); no(); }, 15000); s.src = u; s.onload = () => { clearTimeout(t); ok(); }; s.onerror = () => { clearTimeout(t); s.remove(); no(); }; document.head.appendChild(s); }); if (window.JSZip) return; } catch (e) { /* next */ }
-    }
-    throw new Error('Could not load the ZIP tool.');
+  function loadScript(src) {
+    return new Promise((ok, no) => {
+      const s = document.createElement('script'), t = setTimeout(() => { s.remove(); no(new Error('timeout')); }, 15000);
+      s.src = src;
+      s.onload = () => { clearTimeout(t); ok(); };
+      s.onerror = () => { clearTimeout(t); s.remove(); no(new Error('blocked')); };
+      document.head.appendChild(s);
+    });
+  }
+  async function need(urls, test, label) {
+    if (test()) return;
+    for (const u of urls) { try { await loadScript(u); if (test()) return; } catch (e) { /* try next */ } }
+    throw new Error('Could not load the ' + label + ' tool. Check your internet or ad-blocker and try again.');
+  }
+  function ready() {
+    if (!evo() || !tables.length) { msg('No tables to export.'); return false; }
+    if (typeof qrcode !== 'function') { msg('The QR tool did not load. Reload the page.'); return false; }
+    return true;
+  }
+  function setBusy(on) {
+    busy = on;
+    $$('#v-tcards button').forEach(b => { b.disabled = on; });
   }
   function cardPng(t, showSeats) {
     const W = 1000, H = 1250, c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -104,21 +140,62 @@
     if (showSeats) x.fillText(t.seats + ' seats', W / 2, y);
     return c;
   }
-  $('#tcZip').onclick = async () => {
-    if (busy) return;
-    if (!evo() || !tables.length) return msg('No tables to export.');
-    if (typeof qrcode !== 'function') return msg('The QR tool did not load. Reload the page.');
-    busy = true; $('#tcZip').disabled = true;
+
+  /* ---- PDF: one table per A4 page (all, or just one) ---- */
+  async function makePdf(list, fileName) {
+    if (busy || !ready()) return;
+    setBusy(true);
     try {
-      await loadZip();
+      await need(PDF_URLS, () => window.jspdf && window.jspdf.jsPDF, 'PDF');
+      const showSeats = $('#tcSeats').checked;
+      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+      for (let i = 0; i < list.length; i++) {
+        const c = cardPng(list[i], showSeats), w = 170, h = w * c.height / c.width;
+        if (i) pdf.addPage();
+        pdf.addImage(c.toDataURL('image/png'), 'PNG', (210 - w) / 2, (297 - h) / 2, w, h, undefined, 'FAST');
+        c.width = c.height = 0;
+        if (i % 3 === 0) { msg('Page ' + (i + 1) + ' of ' + list.length + '...'); await pause(); }
+      }
+      pdf.save(fileName);
+      msg('Downloaded ' + fileName + ' (' + list.length + ' page' + (list.length === 1 ? '' : 's') + ', one table per page).');
+    } catch (e) { msg('Failed: ' + (e.message || e)); }
+    finally { setBusy(false); }
+  }
+  $('#tcPdf').onclick = () => makePdf(tables, 'table-cards-' + (evo() ? evo().slug : 'event') + '.pdf');
+  $('#tcList').addEventListener('click', async e => {
+    const one = e.target.closest('[data-one]'), png = e.target.closest('[data-png]');
+    if (one) {
+      const t = tables.find(x => String(x.id) === one.dataset.one);
+      if (t) makePdf([t], 'table-card-' + String(t.no).padStart(3, '0') + '.pdf');
+    }
+    if (png && !busy && ready()) {
+      const t = tables.find(x => String(x.id) === png.dataset.png);
+      if (!t) return;
+      setBusy(true);
+      try {
+        const c = cardPng(t, $('#tcSeats').checked);
+        const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('The browser could not make a picture.')), 'image/png'));
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'table-card-' + String(t.no).padStart(3, '0') + '.png';
+        document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
+        c.width = c.height = 0;
+      } catch (x) { msg('Failed: ' + (x.message || x)); }
+      finally { setBusy(false); }
+    }
+  });
+  $('#tcZip').onclick = async () => {
+    if (busy || !ready()) return;
+    setBusy(true);
+    try {
+      await need(ZIP_URLS, () => window.JSZip, 'ZIP');
       const zip = new JSZip(), showSeats = $('#tcSeats').checked, rows = ['table_no,table_name,side,seats,link'];
       for (let i = 0; i < tables.length; i++) {
         const t = tables[i], c = cardPng(t, showSeats);
         const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Picture failed')), 'image/png'));
-        zip.file('table-' + String(t.no).padStart(3, '0') + '-' + tl(t).replace(/[^a-z0-9]+/gi, '-').slice(0, 30) + '.png', blob);
-        rows.push([t.no, '"' + tl(t).replace(/"/g, '""') + '"', sideName(t.side), t.seats, link(t)].join(','));
+        const safeName = tl(t).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 30);
+        zip.file('table-' + String(t.no).padStart(3, '0') + (safeName ? '-' + safeName : '') + '.png', blob);
+        rows.push([t.no, tl(t), sideName(t.side), t.seats, link(t)].map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(','));
         c.width = c.height = 0; msg('Drawing ' + (i + 1) + ' of ' + tables.length + '...');
-        await new Promise(r => setTimeout(r));
+        await pause();
       }
       zip.file('tables.csv', rows.join('\r\n'));
       const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
@@ -126,6 +203,6 @@
       document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
       msg('Downloaded ' + tables.length + ' table cards.');
     } catch (e) { msg('Failed: ' + (e.message || e)); }
-    finally { busy = false; $('#tcZip').disabled = false; }
+    finally { setBusy(false); }
   };
 })();
