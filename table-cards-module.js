@@ -296,4 +296,81 @@
     } catch (e) { msg('Failed: ' + (e.message || e)); }
     finally { setBusy(false); }
   };
+
+  /* ---- GATE PASSES for every table: 1 card per seat, named after the table, seated at it ---- */
+  const gb = document.createElement('button');
+  gb.className = 'btn btn-acc'; gb.type = 'button'; gb.id = 'tcGate';
+  gb.textContent = 'Create gate passes for ALL tables + download ZIP';
+  $('#tcZip').after(gb);
+  const slugOf = t => ('T' + t.no + '-' + String(t.name || 'TABLE').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 20).replace(/-+$/, '');
+  async function batchRows(ev, cols) {
+    const all = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await sb.from('rsvps').select(cols).eq('event_id', ev).eq('source', 'batch').order('batch_label').order('card_no').range(from, from + 999);
+      if (error) throw new Error(error.message);
+      all.push(...data); if (data.length < 1000) break;
+    }
+    return all;
+  }
+  function passPng(t, k, total, code) {
+    const W = 700, H = 950, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    const fit = (text, wt, max, min, fam, width) => { let fs = max; do { x.font = wt + ' ' + fs + 'px ' + fam; fs -= 3; } while (x.measureText(text).width > width && fs > min); };
+    x.fillStyle = '#8f1f4c'; fit(String(evo().title), '700', 36, 18, 'Georgia, serif', W - 80); x.fillText(String(evo().title), W / 2, 60);
+    const q = qrcode(0, 'M'); q.addData(code); q.make();
+    const n = q.getModuleCount(), cell = Math.max(2, Math.floor(520 / (n + 8))), box = cell * (n + 8), ox = (W - box) / 2, oy = 80;
+    x.fillStyle = '#000';
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + (j + 4) * cell, oy + (i + 4) * cell, cell, cell);
+    const name = tl(t);
+    x.fillStyle = '#2a1620'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 95);
+    x.font = '700 34px "Courier New", monospace'; x.fillStyle = '#6b4a58'; x.fillText(code, W / 2, oy + box + 150);
+    return c;
+  }
+  gb.onclick = async () => {
+    if (busy || !ready()) return;
+    const ev = evo().id, total = tables.reduce((s, t) => s + (+t.seats || 0), 0);
+    if (!total) return msg('The tables have no seats.');
+    if (!confirm('Create ' + total + ' gate passes (1 per seat) for "' + evo().title + '", named after each table and seated there?\nTables that already have passes are skipped.')) return;
+    busy = true; $$('#v-tcards button').forEach(b => { b.disabled = true; });
+    try {
+      let rows = await batchRows(ev, 'batch_label');
+      const have = new Set(rows.map(r => r.batch_label));
+      let made = 0;
+      for (const t of tables) {
+        const label = slugOf(t); if (have.has(label)) continue;
+        msg('Creating passes for ' + tl(t) + '...');
+        const r1 = await sb.rpc('create_card_batch', { p_event: ev, p_count: +t.seats, p_admits: 1, p_label: label });
+        if (r1.error) throw new Error(tl(t) + ': ' + r1.error.message);
+        const mine = (await batchRows(ev, 'id,batch_label')).filter(r => r.batch_label === label);
+        for (let i = 0; i < mine.length; i += 100) {
+          const r2 = await sb.rpc('seat_assign', { p_event: ev, p_rows: mine.slice(i, i + 100).map(r => ({ id: r.id, table_id: t.id })) });
+          if (r2.error) throw new Error('Seating ' + tl(t) + ': ' + r2.error.message);
+        }
+        for (let i = 0; i < mine.length; i += 8) {
+          const res = await Promise.all(mine.slice(i, i + 8).map(r => sb.rpc('card_set_name', { p_event: ev, p_id: String(r.id), p_name: tl(t).slice(0, 60) })));
+          const bad = res.find(r => r.error); if (bad) throw new Error('Naming ' + tl(t) + ': ' + bad.error.message);
+        }
+        made++;
+      }
+      msg('Passes ready (' + made + ' tables created). Building ZIP...');
+      await need(ZIP_URLS, () => window.JSZip, 'ZIP');
+      rows = await batchRows(ev, 'ticket_code,card_no,table_id,batch_label');
+      const byTable = new Map(tables.map(t => [String(t.id), t])), zip = new JSZip(), csv = ['table,seat,code'];
+      const count = {}; let done = 0;
+      for (const r of rows) {
+        const t = byTable.get(String(r.table_id)); if (!t) continue;
+        const k = count[t.id] = (count[t.id] || 0) + 1;
+        const c = passPng(t, k, t.seats, r.ticket_code);
+        zip.file(fileOf(t) + '-seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
+        csv.push(['"' + tl(t).replace(/"/g, '""') + '"', k, r.ticket_code].join(','));
+        c.width = c.height = 0; done++;
+        if (done % 5 === 0) { msg('Drawing ' + done + ' passes...'); await pause(); }
+      }
+      zip.file('passes.csv', csv.join('\r\n'));
+      saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true }), 'table-gate-passes-' + evo().slug + '.zip');
+      msg('Downloaded table-gate-passes-' + evo().slug + '.zip with ' + done + ' passes.');
+      if (typeof load === 'function') load(true);
+    } catch (e) { msg('Failed: ' + (e.message || e)); }
+    finally { busy = false; $$('#v-tcards button').forEach(b => { b.disabled = false; }); }
+  };
 })();
