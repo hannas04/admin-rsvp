@@ -24,6 +24,11 @@
   const sideName = s => s === 'groom' ? set.groom_label + "'s side" : s === 'bride' ? set.bride_label + "'s side" : '';
   const link = t => FIND_PAGE + '?e=' + encodeURIComponent(evo().slug) + '&t=' + encodeURIComponent(t.id);
   const pause = () => new Promise(r => setTimeout(r));
+  const toBlob = c => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Picture failed')), 'image/png'));
+  const fileOf = t => {
+    const safeName = tl(t).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 30);
+    return 'table-' + String(t.no).padStart(3, '0') + (safeName ? '-' + safeName : '');
+  };
 
   const btn = document.createElement('button');
   btn.className = 'nav'; btn.type = 'button';
@@ -41,7 +46,7 @@
         <label class="muted">Cards per page (print sheet)<select class="in" id="tcPer" style="width:auto"><option value="2">2 (large)</option><option value="4" selected>4</option><option value="6">6 (small)</option></select></label></div>
       <div style="display:flex;flex-wrap:wrap;gap:10px">
         <label class="muted">QR opens<select class="in" id="tcMode" style="width:auto"><option value="find">Seat finder link (table + seat)</option><option value="food">Food seat code (from Waiters tab)</option></select></label>
-        <button class="btn btn-acc" id="tcSeatPdf" type="button">Download ALL SEATS as PDF (1 seat per page)</button>
+        <button class="btn btn-acc" id="tcSeatPdf" type="button">Download ALL SEATS as ZIP (1 picture per seat)</button>
         <button class="btn btn-acc" id="tcPdf" type="button">Download ALL as PDF (1 table per page)</button>
         <button class="btn btn-line" id="tcPrint" type="button">Print sheet (several per page)</button>
         <button class="btn btn-line" id="tcZip" type="button">Designer ZIP (one PNG per table)</button></div></div>
@@ -198,10 +203,10 @@
     const event = evo(), eventId = String(event.id), eventTables = tables.slice();
     const food = $('#tcMode').value === 'food', total = eventTables.reduce((s, t) => s + Math.max(0, Math.floor(+t.seats || 0)), 0);
     if (!total) return msg('The tables have no seats.');
-    if (!confirm('Make a PDF with ' + total + ' pages (one per seat) for "' + event.title + '"? A big file can take a minute.')) return;
+    if (!confirm('Make a ZIP with ' + total + ' pictures (one per seat) for "' + event.title + '"?')) return;
     setBusy(true);
     try {
-      await need(PDF_URLS, () => window.jspdf && window.jspdf.jsPDF, 'PDF');
+      await need(ZIP_URLS, () => window.JSZip, 'ZIP');
       if (!evo() || String(evo().id) !== eventId) throw new Error('The selected event changed. Please try again.');
       const codes = new Map();
       if (food) {
@@ -218,28 +223,30 @@
         if (lacking.length) throw new Error('These tables need seat codes first (Waiters tab → Create / update seat codes): ' +
           lacking.slice(0, 5).join(', ') + (lacking.length > 5 ? '...' : ''));
       }
-      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
-      let page = 0;
+      const zip = new JSZip(), rows = ['table,seat,link'];
+      let done = 0;
       for (const t of eventTables) {
         const seats = Math.max(0, Math.floor(+t.seats || 0)), seatCodes = codes.get(String(t.id)) || [];
+        const folder = zip.folder(fileOf(t));
         for (let k = 1; k <= seats; k++) {
-          if (!evo() || String(evo().id) !== eventId) throw new Error('The selected event changed. PDF generation was stopped.');
+          if (!evo() || String(evo().id) !== eventId) throw new Error('The selected event changed. ZIP generation was stopped.');
           const seat = food ? seatCodes.find(s => +s.seat_no === k) : null;
           if (food && (!seat || !seat.code)) throw new Error('Missing food seat code for ' + tl(t) + ', seat ' + k + '. Refresh seat codes in Waiters.');
           const url = food
             ? FOOD_PAGE + '?e=' + encodeURIComponent(event.slug) + '&k=' + encodeURIComponent(seat.code)
-            : FIND_PAGE + '?e=' + encodeURIComponent(event.slug) + '&t=' + encodeURIComponent(t.id) + '&s=' + encodeURIComponent(k);
+            : link(t) + '&s=' + k;
           const code = seat ? String(seat.code).replace(/^(.{5})(.*)$/, '$1-$2') : '';
-          const c = seatPng(event.title, t, k, seats, url, code), w = 150, h = w * c.height / c.width;
-          if (page) pdf.addPage();
-          pdf.addImage(c.toDataURL('image/png'), 'PNG', (210 - w) / 2, (297 - h) / 2, w, h, undefined, 'FAST');
-          c.width = c.height = 0; page++;
-          if (page % 4 === 0) { msg('Page ' + page + ' of ' + total + '...'); await pause(); }
+          const c = seatPng(event.title, t, k, seats, url, code);
+          folder.file('seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
+          rows.push(['"' + tl(t).replace(/"/g, '""') + '"', k, url].join(','));
+          c.width = c.height = 0; done++;
+          if (done % 5 === 0) { msg('Drawing ' + done + ' of ' + total + '...'); await pause(); }
         }
       }
-      const file = 'seat-cards-' + event.slug + '.pdf';
-      saveBlob(pdf.output('blob'), file);
-      msg('Downloaded ' + file + ': ' + page + ' pages, one per seat.');
+      zip.file('seats.csv', rows.join('\r\n'));
+      msg('Building ZIP...');
+      saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true }), 'seat-cards-' + event.slug + '.zip');
+      msg('Downloaded seat-cards-' + event.slug + '.zip with ' + done + ' pictures, one per seat.');
     } catch (e) {
       msg('Failed: ' + (e.message || e));
     } finally {
