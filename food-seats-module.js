@@ -208,7 +208,7 @@
     $('#wtP-seats').innerHTML = h;
   }
 
-  function renderWaiters() {
+  function renderWaitersFlat() {
     const un = tables.filter(t => !waiterOf(t.id));
     let h = `<div class="box wt-box"><div class="wt-hd"><h3>Waiters</h3><div class="wt-act">
       <button class="btn btn-acc btn-sm" type="button" data-act="addw">+ Add waiter</button>
@@ -234,6 +234,59 @@
         return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}" data-act="wtable" data-id="${E(w.id)}" data-t="${E(t.id)}" title="${o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`; }).join('') || `<span class="muted">${wv ? 'This vendor has no tables yet. Assign them in Food \u2192 Vendors & tables.' : 'No tables yet.'}</span>`}</div></div>`;
     }).join('');
     if (!waiters.length) h += '<div class="box wt-box muted">No waiters yet. Press <b>+ Add waiter</b>.</div>';
+    $('#wtP-waiters').innerHTML = h;
+  }
+
+  function waiterCard(w, vt) {
+    const vtIds = new Set(vt.map(t => t.id)), wvend = vOfWaiter(w);
+    const ids = vt.map(t => t.id).concat(arr(w.tables).filter(id => !vtIds.has(id)));
+    return `<div class="wt-card${w.active ? '' : ' off'}" data-id="${E(w.id)}">
+      <div class="wt-row"><input class="in" data-f="name" maxlength="40" value="${E(w.name)}" aria-label="Waiter name">
+        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-f="active"${w.active ? ' checked' : ''}> Active</label>
+        <select class="in" data-f="wvendor" aria-label="Vendor" style="max-width:190px"><option value="">No vendor</option>${vendors().map(v => `<option value="${E(v.id)}"${wvend === v.id ? ' selected' : ''}>${E(v.name || 'Vendor')}</option>`).join('')}</select>
+        <span class="muted">${arr(w.tables).length} table${arr(w.tables).length === 1 ? '' : 's'}</span></div>
+      <div class="wt-act"><button class="btn btn-acc btn-sm" type="button" data-act="wqr" data-id="${E(w.id)}">Show QR</button>
+        <button class="btn btn-line btn-sm" type="button" data-act="wcopy" data-id="${E(w.id)}">Copy link</button>
+        <button class="btn btn-line btn-sm" type="button" data-act="wwa" data-id="${E(w.id)}">WhatsApp</button>
+        <button class="btn btn-line btn-sm" type="button" data-act="wtoken" data-id="${E(w.id)}">New link</button>
+        <button class="btn btn-line btn-sm" type="button" data-act="wdel" data-id="${E(w.id)}">Delete</button></div>
+      <div class="wt-chips">${ids.map(id => {
+        const t = tables.find(x => x.id === id); if (!t) return '';
+        const mine = arr(w.tables).includes(id), o = !mine && waiterOf(id), foreign = !vtIds.has(id);
+        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}"${foreign ? ' style="border-color:var(--bad);color:var(--bad)"' : ''} data-act="wtable" data-id="${E(w.id)}" data-t="${E(id)}" title="${foreign ? 'Not this vendor\'s table. Click to remove.' : o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`;
+      }).join('') || '<span class="muted">No tables to give yet.</span>'}</div></div>`;
+  }
+
+  function renderWaiters() {
+    if (!vendors().length) return renderWaitersFlat();
+    const noV = tables.filter(t => !vOfTable(t.id)), wNoV = waiters.filter(w => !vOfWaiter(w));
+    const noW = tables.filter(t => vOfTable(t.id) && !waiterOf(t.id));
+    const problems = [];
+    if (noV.length) problems.push(`<b>${noV.length}</b> table${noV.length > 1 ? 's have' : ' has'} <b>no vendor</b>: ${E(noV.map(tlabel).join(', '))}`);
+    if (noW.length) problems.push(`<b>${noW.length}</b> table${noW.length > 1 ? 's have' : ' has'} a vendor but <b>no waiter</b>: ${E(noW.map(tlabel).join(', '))}`);
+    if (wNoV.length) problems.push(`<b>${wNoV.length}</b> waiter${wNoV.length > 1 ? 's have' : ' has'} <b>no vendor</b>: ${E(wNoV.map(w => w.name).join(', '))}`);
+    let h = `<div class="box wt-box"><div class="wt-hd"><h3>Waiters by vendor</h3><div class="wt-act">
+      <button class="btn btn-line btn-sm" type="button" data-act="addw">+ Waiter (no vendor)</button>
+      <button class="btn btn-line btn-sm" type="button" data-act="spread"${waiters.some(w => w.active) && tables.length ? '' : ' disabled'}>Share tables evenly</button></div></div>
+      <p class="muted">Each vendor serves its own tables and brings its own waiters. Vendors and their tables are set in <b>Food \u2192 Vendors &amp; tables</b>.</p>
+      ${problems.length ? `<div class="wt-warn" style="margin:10px 0 0">${problems.map(p => '\u26A0 ' + p).join('<br>')}</div>` : '<p style="margin-top:10px;color:var(--ok);font-weight:600">\u2713 Everything is assigned.</p>'}</div>`;
+
+    vendors().forEach(v => {
+      const vt = tables.filter(t => vOfTable(t.id) === v.id), ws = waiters.filter(w => vOfWaiter(w) === v.id);
+      h += `<div class="box wt-box" style="border-left:8px solid ${E(v.color)}">
+        <div class="wt-hd"><h3>${E(v.name || 'Vendor')} <span class="muted">\u00b7 ${vt.length} table${vt.length === 1 ? '' : 's'} \u00b7 ${ws.length} waiter${ws.length === 1 ? '' : 's'}</span></h3>
+          <button class="btn btn-acc btn-sm" type="button" data-act="addwv" data-v="${E(v.id)}">+ Add waiter</button></div>
+        ${vt.length ? `<div class="wt-chips" style="margin:0 0 12px">${vt.map(t => { const w = waiterOf(t.id);
+          return w ? `<span class="pill ok">${E(tlabel(t))} \u00b7 ${E(w.name)}</span>` : `<span class="pill bad">${E(tlabel(t))} \u00b7 NO WAITER</span>`; }).join('')}</div>`
+          : '<div class="wt-warn">This vendor has no tables yet. Assign them in Food \u2192 Vendors &amp; tables.</div>'}
+        ${ws.map(w => waiterCard(w, vt)).join('') || (vt.length ? '<p class="muted">No waiters yet. Press <b>+ Add waiter</b>.</p>' : '')}</div>`;
+    });
+
+    if (noV.length || wNoV.length) {
+      h += `<div class="box wt-box" style="border-left:8px solid var(--bad)"><div class="wt-hd"><h3>No vendor</h3></div>
+        ${noV.length ? `<div class="wt-warn">Tables nobody serves yet: ${E(noV.map(tlabel).join(', '))}. Give them to a vendor in Food \u2192 Vendors &amp; tables.</div>` : ''}
+        ${wNoV.map(w => waiterCard(w, tables)).join('')}</div>`;
+    }
     $('#wtP-waiters').innerHTML = h;
   }
 
@@ -377,6 +430,17 @@
     if (act === 'delseat' && s) return run(() => rpc('food_seat_delete', { p_event: eid(), p_id: s.id }), 'Spare seat deleted');
 
     if (act === 'addw') { const n = prompt('Waiter name:'); if (!n || !n.trim()) return; return run(() => rpc('food_waiter_save', { p_event: eid(), p_id: null, p_name: n.trim(), p_tables: [], p_active: true }), 'Waiter added'); }
+    if (act === 'addwv') {
+      const v = vById(b.dataset.v); if (!v) return;
+      const n = prompt('Waiter name:', (v.name || 'Vendor') + ' waiter ' + (waiters.filter(x => vOfWaiter(x) === v.id).length + 1));
+      if (!n || !n.trim()) return;
+      const before = new Set(waiters.map(x => String(x.id)));
+      return run(async () => {
+        await rpc('food_waiter_save', { p_event: eid(), p_id: null, p_name: n.trim(), p_tables: [], p_active: true });
+        const fresh = await rpc('food_waiter_list', { p_event: eid() });
+        arr(fresh).forEach(x => { if (!before.has(String(x.id)) && typeof window.foodSetWaiterVendor === 'function') window.foodSetWaiterVendor(String(x.id), v.id); });
+      }, 'Waiter added');
+    }
     if (act === 'wtable' && w) { const t = b.dataset.t, cur = arr(w.tables), next = cur.includes(t) ? cur.filter(x => x !== t) : cur.concat(t); return run(() => saveW(w, { p_tables: next })); }
     if (act === 'wqr' && w) return showWaiterQr(w);
     if (act === 'wcopy' && w) return copy(waiterLink(w));
