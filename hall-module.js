@@ -130,6 +130,9 @@
     paintQr();
   };
 
+  const sheetKey = () => 'hall-sheet-on-v1-' + (evo() ? evo().id : '');
+  const sheetOn = () => !!evo() && lsGet(sheetKey()) === 'yes';
+
   /* ---------- state ---------- */
   let L = null, tables = [], tablesOk = false, sel = null, dirty = false, loadedFor = null, hasSaved = false, sqlMissing = false, seq = 0;
   const msg = t => { $('#hmMsg').textContent = t || ''; };
@@ -152,8 +155,14 @@
       if (t.names.has(low(name))) return;
       t.names.set(low(name), { name, plus, from }); t.n += 1 + plus;
     };
-    if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => { if (g.table_id && g.status === 'attending') add(String(g.table_id), g.name, +g.plus_ones || 0, 'RSVP'); });
-    if (sh) {
+    const cardsAt = {};
+    if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => {
+      if (!g.table_id || g.status !== 'attending') return;
+      if (g.source === 'batch') cardsAt[String(g.table_id)] = (cardsAt[String(g.table_id)] || 0) + 1 + (+g.plus_ones || 0);
+      else add(String(g.table_id), g.name, +g.plus_ones || 0, 'RSVP');
+    });
+    Object.keys(cardsAt).forEach(k => { const t = m[k] = m[k] || { n: 0, names: new Map() }; t.n += cardsAt[k]; });
+    if (sh && sheetOn()) {
       const tid = new Map(sh.doc.tables.map(t => [t.k, t.tid]));
       sh.doc.guests.forEach(g => { if (tid.get(g.t) && g.name.trim()) add(tid.get(g.t), g.name, g.plus, "Celebrant's list"); });
     }
@@ -337,7 +346,7 @@
     });
   }
   async function refreshSheet() {
-    const e = evo(); if (!e || !L || sheetBusy || isOffline()) return;
+    const e = evo(); if (!e || !L || sheetBusy || isOffline() || !sheetOn()) return;
     if (sh && JSON.stringify(sh.doc) !== JSON.stringify(sh.base)) return saveSheet();
     sheetBusy = true;
     let data, error;
@@ -384,6 +393,12 @@
   const newTables = () => sh ? sh.doc.tables.filter(t => !t.tid) : [];
   function renderList() {
     const box = $('#hmList'), note = $('#hmNew');
+    if (!sheetOn()) {
+      note.innerHTML = '';
+      box.innerHTML = `<h3>Celebrant's guest list (optional)</h3><p class="muted">Only needed if the celebrant wants a form to type her own guests, table by table. Guests with table gate passes are not listed here.</p>
+        <div class="hm-act" style="margin-top:8px"><button class="btn btn-line btn-sm" type="button" data-hm="sheeton">Turn on the celebrant's guest list</button></div>`;
+      return;
+    }
     const fresh = newTables();
     note.innerHTML = fresh.length ? `<div class="hm-note"><span>The celebrant added <b>${fresh.length}</b> new table${fresh.length > 1 ? 's' : ''}.</span><button class="btn btn-acc btn-sm" type="button" data-hm="mktables">Put on my map</button></div>` : '';
     const title = `<h3>Celebrant's guest list</h3><p class="muted">Send her the link. She types everyone who is coming, table by table, like a spreadsheet. It shows here and on your map, and you arrange them.</p>`;
@@ -406,6 +421,7 @@
         <button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="lock">${sh.open ? 'Stop her editing' : 'Allow editing again'}</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="newlink">New link</button>
+        <button class="btn btn-line btn-sm" type="button" data-hm="sheetoff">Turn off</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="listcsv">Download Excel (CSV)</button></div>
       <p style="margin-top:10px;font-weight:600">${total} people on her list${loose.length ? ', ' + loose.length + ' not on a table' : ''}.${sh.open ? '' : ' Editing is closed.'}</p>
       <p class="muted">Anyone who has the link can see and change the names and phone numbers, so send it only to the celebrant.</p>
@@ -483,6 +499,13 @@
   sec.addEventListener('click', e => {
     const b = e.target.closest('[data-hm]'); if (!b) return;
     const [a, arg] = b.dataset.hm.split(/:(.*)/);
+    if (a === 'sheeton' || a === 'sheetoff') {
+      try { localStorage.setItem(sheetKey(), a === 'sheeton' ? 'yes' : 'no'); } catch (x) { /* storage blocked */ }
+      sh = null; sheetErr = '';
+      if (a === 'sheeton') refreshSheet();
+      if (L) { renderList(); renderCanvas(); renderTables(); renderInsp(); }
+      return;
+    }
     if (a === 'save') return save();
     if (a === 'reload') { if (dirty && !confirm('Throw away your unsaved changes?')) return; return loadHall(); }
     if (a === 'tolist') return $('#hmList').scrollIntoView({ behavior: 'smooth' });
