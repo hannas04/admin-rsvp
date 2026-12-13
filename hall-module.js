@@ -421,6 +421,23 @@
 
   const newTables = () => sh ? sh.doc.tables.filter(t => !t.tid) : [];
   let autoTried = '';
+  window.hallSheetList = () => {
+    if (!sh || !sheetOn()) return null;
+    const known = new Set(sh.doc.tables.filter(t => t.tid).map(t => t.k));
+    return sh.doc.guests.filter(g => g.name.trim() && !known.has(g.t)).map(g => ({ k: g.k, name: g.name, plus: g.plus }));
+  };
+  window.hallSheetAt = () => {
+    const m = {}; if (!sh || !sheetOn()) return m;
+    const tid = new Map(sh.doc.tables.map(t => [t.k, t.tid]));
+    sh.doc.guests.forEach(g => { const t = tid.get(g.t); if (t && g.name.trim()) m[t] = (m[t] || 0) + 1 + g.plus; });
+    return m;
+  };
+  window.hallSheetAssign = async (gk, tableId) => {
+    if (!sh) return false;
+    const row = sh.doc.tables.find(t => t.tid === String(tableId)), g = sh.doc.guests.find(x => x.k === gk);
+    if (!row || !g) return false;
+    g.t = row.k; await saveSheet(); return true;
+  };
   window.hallSheetStats = () => {
     if (!sh || !sheetOn()) return { on: false, total: 0, unseated: 0 };
     const known = new Set(sh.doc.tables.map(t => t.k));
