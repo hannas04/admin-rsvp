@@ -275,7 +275,7 @@
       const vt = tables.filter(t => vOfTable(t.id) === v.id), ws = waiters.filter(w => vOfWaiter(w) === v.id);
       h += `<div class="box wt-box" style="border-left:8px solid ${E(v.color)}">
         <div class="wt-hd"><h3>${E(v.name || 'Vendor')} <span class="muted">\u00b7 ${vt.length} table${vt.length === 1 ? '' : 's'} \u00b7 ${ws.length} waiter${ws.length === 1 ? '' : 's'}</span></h3>
-          <div class="wt-act"><button class="btn btn-line btn-sm" type="button" data-act="vqr" data-v="${E(v.id)}"${ws.length ? '' : ' disabled'}>Download waiter QR codes (ZIP)</button>
+          <div class="wt-act"><button class="btn btn-line btn-sm" type="button" data-act="vqr" data-v="${E(v.id)}"${ws.length ? '' : ' disabled'}>Download waiter QR codes (PDF)</button>
           <button class="btn btn-acc btn-sm" type="button" data-act="addwv" data-v="${E(v.id)}">+ Add waiter</button></div></div>
         ${vt.length ? `<div class="wt-chips" style="margin:0 0 12px">${vt.map(t => { const w = waiterOf(t.id);
           return w ? `<span class="pill ok">${E(tlabel(t))} \u00b7 ${E(w.name)}</span>` : `<span class="pill bad">${E(tlabel(t))} \u00b7 NO WAITER</span>`; }).join('')}</div>`
@@ -387,13 +387,13 @@
   async function copy(t) { try { await navigator.clipboard.writeText(t); say('Link copied'); } catch (e) { window.prompt('Copy this link:', t); } }
 
   /* ---------- waiter QR pictures, per vendor ---------- */
-  const ZIPS = ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'];
-  async function loadZip() {
-    if (window.JSZip) return;
-    for (const u of ZIPS) {
-      try { await new Promise((ok, no) => { const s = document.createElement('script'); const t = setTimeout(() => { s.remove(); no(); }, 15000); s.src = u; s.onload = () => { clearTimeout(t); ok(); }; s.onerror = () => { clearTimeout(t); s.remove(); no(); }; document.head.appendChild(s); }); if (window.JSZip) return; } catch (e) { /* next */ }
+  const PDFS = ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
+  async function loadPdf() {
+    if (window.jspdf && window.jspdf.jsPDF) return;
+    for (const u of PDFS) {
+      try { await new Promise((ok, no) => { const s = document.createElement('script'); const t = setTimeout(() => { s.remove(); no(); }, 15000); s.src = u; s.onload = () => { clearTimeout(t); ok(); }; s.onerror = () => { clearTimeout(t); s.remove(); no(); }; document.head.appendChild(s); }); if (window.jspdf && window.jspdf.jsPDF) return; } catch (e) { /* next */ }
     }
-    throw new Error('Could not load the ZIP tool. Check your internet or ad-blocker and try again.');
+    throw new Error('Could not load the PDF tool. Turn off any ad-blocker and check your internet, then try again.');
   }
   function waiterPng(w, vname) {
     const W = 800, H = 1150, c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -417,20 +417,22 @@
     lines.slice(0, 8).forEach((ln, i) => x.fillText(ln, W / 2, 905 + i * (size + 14)));
     return c;
   }
-  async function waiterZip(v) {
+  async function waiterPdf(v) {
     const list = waiters.filter(w => w.active && vOfWaiter(w) === v.id);
     if (!list.length) return say('This vendor has no active waiters yet.');
-    msg('Making waiter QR codes...');
-    await loadZip();
-    const zip = new JSZip();
-    for (const w of list) {
-      const c = waiterPng(w, v.name || '');
-      const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Picture failed')), 'image/png'));
-      zip.file((v.name || 'vendor').replace(/[^a-z0-9]+/gi, '-') + '-' + w.name.replace(/[^a-z0-9]+/gi, '-') + '.png', blob);
+    msg('Making waiter PDF...');
+    await loadPdf();
+    const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    for (let i = 0; i < list.length; i++) {
+      const c = waiterPng(list[i], v.name || ''), w = 170, h = w * c.height / c.width;
+      if (i) pdf.addPage();
+      pdf.addImage(c.toDataURL('image/png'), 'PNG', (210 - w) / 2, (297 - h) / 2, w, h, undefined, 'FAST');
       c.width = c.height = 0;
+      msg('Page ' + (i + 1) + ' of ' + list.length + '...');
+      await new Promise(r => setTimeout(r));
     }
-    saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), 'waiter-qr-' + (v.name || 'vendor').replace(/[^a-z0-9]+/gi, '-') + '.zip');
-    msg(''); say('Downloaded ' + list.length + ' waiter QR code' + (list.length === 1 ? '' : 's'));
+    saveBlob(pdf.output('blob'), 'waiter-qr-' + (v.name || 'vendor').replace(/[^a-z0-9]+/gi, '-') + '.pdf');
+    msg(''); say('Downloaded a PDF with ' + list.length + ' waiter page' + (list.length === 1 ? '' : 's'));
   }
 
   /* ---------- actions ---------- */
@@ -480,7 +482,7 @@
     if (act === 'vqr') {
       const v = vById(b.dataset.v); if (!v || busy) return;
       busy = true;
-      try { await waiterZip(v); } catch (err) { msg(err.message); say(err.message); } finally { busy = false; }
+      try { await waiterPdf(v); } catch (err) { msg(err.message); say(err.message); } finally { busy = false; }
       return;
     }
     if (act === 'addw') { const n = prompt('Waiter name:'); if (!n || !n.trim()) return; return run(() => rpc('food_waiter_save', { p_event: eid(), p_id: null, p_name: n.trim(), p_tables: [], p_active: true }), 'Waiter added'); }
