@@ -263,8 +263,12 @@
     const seated = gs.filter(g => g.table_id).reduce((s, g) => s + party(g), 0);
     const seats = S.tables.reduce((s, t) => s + t.seats, 0);
     const pill = (t, v, warn) => `<span class="sb-pill${warn ? ' warn' : ''}">${t}: ${E(v)}</span>`;
-    $('#sbSum').innerHTML = pill('Tables', S.tables.length) + pill('Seats', seats) +
-      pill('Seated', seated + ' / ' + total) + pill('Unseated', total - seated, total - seated > 0);
+    const un = f => gs.filter(g => !g.table_id && f(g)).reduce((s, g) => s + party(g), 0);
+    const sh = typeof window.hallSheetStats === 'function' ? window.hallSheetStats() : { on: false };
+    $('#sbSum').innerHTML = pill('Tables', S.tables.length) + pill('Seats', seats) + pill('Seated', seated + ' / ' + total) +
+      pill('Unseated RSVP', un(g => g.source !== 'batch'), un(g => g.source !== 'batch') > 0) +
+      pill('Unseated table cards', un(g => g.source === 'batch'), un(g => g.source === 'batch') > 0) +
+      (sh.on ? pill("Celebrant's list unseated", sh.unseated, sh.unseated > 0) : '');
   }
 
   function renderSettings() {
@@ -287,7 +291,7 @@
   function renderFilters() {
     const f = [['unseated', 'Unseated'], ['all', 'All'], ['seated', 'Seated']];
     if (S.settings.wedding) f.push(['groom', S.settings.groom_label], ['bride', S.settings.bride_label], ['noside', 'No side']);
-    if (S.cards) f.push(['forms', 'Form guests'], ['cards', 'Cards']);
+    if (S.cards) f.push(['forms', 'RSVP guests'], ['cards', 'Table cards']);
     if (!f.some(x => x[0] === S.filter)) S.filter = 'unseated';
     $('#sbFil').innerHTML = f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join('');
   }
@@ -539,7 +543,7 @@
       owner[t.id] = apart ? (t.side || (occ ? occ.side : null)) : null;
     });
     const order = { groom: 0, bride: 1 };
-    const todo = gs.filter(g => !g.table_id).sort((a, b) =>
+    const todo = gs.filter(g => !g.table_id && (S.filter === 'forms' ? g.source !== 'batch' : S.filter === 'cards' ? g.source === 'batch' : true)).sort((a, b) =>
       (order[a.side] ?? 2) - (order[b.side] ?? 2) || party(b) - party(a) || byName(a, b));
     const rows = []; let left = 0;
     for (const g of todo) {

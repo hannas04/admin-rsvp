@@ -268,7 +268,23 @@
       ${tb ? '<button class="btn btn-line btn-sm" type="button" data-hm="resetstyle">Same style as all</button>' : '<button class="btn btn-line btn-sm" type="button" data-hm="dup">Duplicate</button>'}
       <button class="btn btn-line btn-sm" type="button" data-hm="del">${tb ? 'Remove from hall' : 'Delete'}</button></div>
       ${tb ? `<div><b>At this table (${who.reduce((a, g) => a + 1 + g.plus, 0)})</b>${who.length ? who.map(g => `<div class="hm-tr"><span>${E(g.name)}${g.plus ? ' +' + g.plus : ''}</span><small class="muted">${E(g.from)}</small></div>`).join('') : '<p class="muted">Nobody yet.</p>'}</div>` : ''}</div>`;
+    if (tb) seatPicker(it, b);
   }
+  function seatPicker(it, host) {
+    if (typeof R === 'undefined') return;
+    const used = counts()[it.tableId] || 0, free = (+it.seats || 0) - used;
+    const list = R.filter(g => g.status === 'attending' && g.source !== 'batch' && !g.table_id).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const opts = list.map(g => { const n = 1 + (+g.plus_ones || 0); return `<option value="${E(g.id)}"${n > free ? ' disabled' : ''}>${E(g.name)} (${n})</option>`; }).join('');
+    host.insertAdjacentHTML('beforeend', `<div style="margin-top:10px"><b>Seat an RSVP guest here</b> <span class="muted">${free} free</span>
+      <select class="in" data-seatrsvp="${E(it.tableId)}" style="margin-top:6px"><option value="">${list.length ? 'Choose a guest...' : 'No unseated RSVP guests'}</option>${opts}</select></div>`);
+  }
+  sec.addEventListener('change', async e => {
+    const tid = e.target.dataset && e.target.dataset.seatrsvp; if (!tid || !e.target.value) return;
+    const g = R.find(x => String(x.id) === e.target.value), ev = evo(); if (!g || !ev) return;
+    const { error } = await sb.rpc('seat_assign', { p_event: ev.id, p_rows: [{ id: g.id, table_id: tid }] });
+    if (error) return say(error.message);
+    g.table_id = tid; renderAll(); say(g.name + ' seated');
+  });
   function renderAll() { if (!L) return; renderSettings(); renderCanvas(); renderInsp(); renderTables(); renderList(); setDirty(dirty); }
 
   /* ---------- load / save ---------- */
@@ -397,11 +413,21 @@
   }
   function afterSheet() {
     if (!L) return;
+    const fresh = newTables().map(t => t.k).join(',');
+    if (fresh && fresh !== autoTried && !sheetBusy) { autoTried = fresh; makeTables(); return; }
     if (!drag) { renderCanvas(); renderTables(); if (!$('#hmInsp').contains(document.activeElement)) renderInsp(); }
     if (!$('#hmList').contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') renderList();
   }
 
   const newTables = () => sh ? sh.doc.tables.filter(t => !t.tid) : [];
+  let autoTried = '';
+  window.hallSheetStats = () => {
+    if (!sh || !sheetOn()) return { on: false, total: 0, unseated: 0 };
+    const known = new Set(sh.doc.tables.map(t => t.k));
+    const g = sh.doc.guests.filter(x => x.name.trim());
+    const n = l => l.reduce((a, x) => a + 1 + x.plus, 0);
+    return { on: true, total: n(g), unseated: n(g.filter(x => !known.has(x.t))) };
+  };
   function renderList() {
     const box = $('#hmList'), note = $('#hmNew');
     if (!sheetOn()) {
