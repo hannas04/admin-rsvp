@@ -10,6 +10,16 @@
   const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const evo = () => (typeof EV !== 'undefined' && EV ? EV : null);
   let tables = [], set = { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, busy = false, sig = '';
+  function saveBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
+  }
   const tl = t => t.name || 'Table ' + t.no;
   const sideName = s => s === 'groom' ? set.groom_label + "'s side" : s === 'bride' ? set.bride_label + "'s side" : '';
   const link = t => FIND_PAGE + '?e=' + encodeURIComponent(evo().slug) + '&t=' + encodeURIComponent(t.id);
@@ -158,7 +168,7 @@
         c.width = c.height = 0;
         if (i % 3 === 0) { msg('Page ' + (i + 1) + ' of ' + list.length + '...'); await pause(); }
       }
-      pdf.save(fileName);
+      saveBlob(pdf.output('blob'), fileName);
       msg('Downloaded ' + fileName + ' (' + list.length + ' page' + (list.length === 1 ? '' : 's') + ', one table per page).');
     } catch (e) { msg('Failed: ' + (e.message || e)); }
     finally { setBusy(false); }
@@ -228,7 +238,7 @@
         }
       }
       const file = 'seat-cards-' + event.slug + '.pdf';
-      pdf.save(file);
+      saveBlob(pdf.output('blob'), file);
       msg('Downloaded ' + file + ': ' + page + ' pages, one per seat.');
     } catch (e) {
       msg('Failed: ' + (e.message || e));

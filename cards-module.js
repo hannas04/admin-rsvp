@@ -39,14 +39,12 @@
       <div class="box">
         <h3>1. Create a print-only batch</h3>
         <div style="display:grid;gap:12px">
-          <label class="muted">Table / family name
-            <select class="in" id="cTable"><option value="">Loading tables…</option></select></label>
-          <label class="muted" id="cLabelW" hidden>Batch name (letters, numbers, dash)
+          <label class="muted">Batch name (letters, numbers, dash)
             <input class="in" id="cLabel" placeholder="e.g. FAMILY" maxlength="20" autocomplete="off"></label>
           <label class="muted">How many cards (1 to 500)
-            <input class="in" id="cCount" type="number" min="1" max="500" value="10"></label>
-          <input id="cAdmits" type="hidden" value="1">
-          <p class="muted" id="cSum" style="font-weight:600;min-height:1.4em"></p>
+            <input class="in" id="cCount" type="number" min="1" max="500" value="100"></label>
+          <label class="muted">People each card admits (1 to 10)
+            <input class="in" id="cAdmits" type="number" min="1" max="10" value="1"></label>
           <button class="btn btn-acc" id="cMake" type="button">Generate print cards</button>
         </div>
       </div>
@@ -75,7 +73,7 @@
     document.querySelectorAll('.nav').forEach(x => x.classList.toggle('on', x === btn));
     main.querySelectorAll(':scope > section').forEach(s => { s.hidden = s !== sec; });
     if (typeof stopCam === 'function') stopCam();
-    refreshPrintBatches(); loadTables();
+    refreshPrintBatches();
   };
   document.querySelectorAll('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
 
@@ -85,59 +83,10 @@
   const busy = on => {
     working = on;
     $('#cMake').disabled = on;
-    sec.querySelectorAll('[data-print-zip], [data-print-pdf]').forEach(b => { b.disabled = on; });
+    sec.querySelectorAll('[data-print-zip]').forEach(b => { b.disabled = on; });
   };
   const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  let tbl = new Map();
-  const tname = t => t.name || 'Table ' + t.no;
-  const slug = t => ('T' + t.no + '-' + String(t.name || 'TABLE').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 20).replace(/-+$/, '');
-  const label = () => {
-    const id = $('#cTable').value;
-    if (id === '__other') return $('#cLabel').value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-    return tbl.has(id) ? slug(tbl.get(id)) : '';
-  };
-  async function loadTables() {
-    const sel = $('#cTable');
-    if (typeof EV === 'undefined' || !EV) { sel.innerHTML = '<option value="">Select an event first</option>'; return; }
-    const ev = EV.id;
-    try {
-      const { data, error } = await sb.rpc('seating_load', { p_event: ev });
-      if (error || !data) throw new Error(error ? error.message : 'no data');
-      if (!EV || EV.id !== ev) return;
-      const list = (data.tables || []).slice().sort((a, b) => a.no - b.no);
-      tbl = new Map(list.map(t => [String(t.id), t]));
-      const keep = sel.value;
-      sel.innerHTML = '<option value="">Choose a table…</option>' +
-        list.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(tname(t))} (${escapeHtml(t.seats)} seats)</option>`).join('') +
-        '<option value="__other">Other (type a batch name)</option>';
-      if (keep && (tbl.has(keep) || keep === '__other')) sel.value = keep;
-    } catch (e) {
-      if (!EV || EV.id !== ev) return;
-      tbl = new Map();
-      sel.innerHTML = '<option value="">Could not load tables</option><option value="__other">Other (type a batch name)</option>';
-    }
-    $('#cLabelW').hidden = sel.value !== '__other';
-    calc();
-  }
-  $('#cTable').addEventListener('change', () => { $('#cLabelW').hidden = $('#cTable').value !== '__other'; });
-  let countTouched = false;
-  function calc() {
-    const sum = $('#cSum'), table = tbl.get($('#cTable').value);
-    if (!table) { sum.textContent = ''; return; }
-    const seats = +table.seats || 0;
-    if (!countTouched) $('#cCount').value = Math.max(1, seats);
-    const n = Math.floor(+$('#cCount').value) || 0, diff = seats - n;
-    let txt = n + ' card' + (n === 1 ? '' : 's') + ' (1 person each) · ' + tname(table) + ' has ' + seats + ' seats. ';
-    if (diff === 0) txt += '✓ Matches exactly.';
-    else if (diff > 0) txt += diff + ' seat' + (diff === 1 ? '' : 's') + ' left without a card.';
-    else txt += '⚠ Over by ' + (-diff) + ' people.';
-    sum.textContent = txt;
-    sum.style.color = diff === 0 ? 'var(--ok)' : diff > 0 ? 'var(--warn)' : 'var(--bad)';
-  }
-  $('#cTable').addEventListener('change', () => { countTouched = false; calc(); });
-  $('#cCount').addEventListener('input', () => { countTouched = true; calc(); });
-  $('#evSel') && $('#evSel').addEventListener('change', () => { tbl = new Map(); countTouched = false; loadTables(); });
-  setTimeout(loadTables, 1500);
+  const label = () => $('#cLabel').value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   const pause = () => new Promise(r => setTimeout(r));
   const toBlob = c => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('The browser could not make a picture. Try a smaller batch or another browser.')), 'image/png'));
   const cell = v => {
@@ -189,36 +138,30 @@
     rows.forEach(r => { if (r.batch_label) batches.set(r.batch_label, (batches.get(r.batch_label) || 0) + 1); });
     if (!batches.size) { list.textContent = 'No print batches for this event yet.'; return; }
     list.innerHTML = `<div class="tw"><table style="min-width:0"><thead><tr><th>Batch</th><th>Cards</th><th></th></tr></thead><tbody>${
-      [...batches].map(([name, count]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${count}</td><td><button class="btn btn-line btn-sm" type="button" data-print-zip="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download designer ZIP</button> <button class="btn btn-acc btn-sm" type="button" data-print-pdf="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download PDF (1 card per page)</button></td></tr>`).join('')
+      [...batches].map(([name, count]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${count}</td><td><button class="btn btn-line btn-sm" type="button" data-print-zip="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download designer ZIP</button></td></tr>`).join('')
     }</tbody></table></div>`;
   }
   window.refreshPrintBatches = refreshPrintBatches;
   $('#cRefresh').onclick = refreshPrintBatches;
   $('#cBatches').addEventListener('click', e => {
-    const z = e.target.closest('[data-print-zip]'), p = e.target.closest('[data-print-pdf]');
+    const z = e.target.closest('[data-print-zip]');
     if (z && !working) downloadZip(z.dataset.printZip);
-    if (p && !working) downloadPdf(p.dataset.printPdf);
   });
 
   /* Black on white with a 4-module quiet zone. Returns a canvas; the caller MUST free it. */
-  function qrCanvas(text, showText, cellPx = 32, quiet = 4, family = '') {
+  function qrCanvas(text, showText, cellPx = 32, quiet = 4) {
     const q = qrcode(0, 'M'); q.addData(text); q.make();
     const n = q.getModuleCount(), size = (n + quiet * 2) * cellPx;
-    const nameH = family ? cellPx * 5 : 0, codeH = showText ? cellPx * 3 : 0;
-    const c = document.createElement('canvas'); c.width = size; c.height = size + nameH + codeH;
+    const extra = showText ? cellPx * 3 : 0;
+    const c = document.createElement('canvas'); c.width = size; c.height = size + extra;
     const x = c.getContext('2d');
-    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, size, size + extra);
     x.fillStyle = '#000';
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect((j + quiet) * cellPx, (i + quiet) * cellPx, cellPx, cellPx);
     x.textAlign = 'center'; x.textBaseline = 'middle';
-    if (family) {
-      let fs = cellPx * 3.4;
-      do { x.font = `700 ${Math.round(fs)}px Georgia, serif`; fs -= 2; } while (x.measureText(family).width > size - cellPx * 2 && fs > cellPx);
-      x.fillText(family, size / 2, size + nameH / 2);
-    }
     if (showText) {
       x.font = `700 ${Math.round(cellPx * 1.8)}px "Courier New", monospace`;
-      x.fillText(text, size / 2, size + nameH + codeH / 2);
+      x.fillText(text, size / 2, size + extra / 2);
     }
     return c;
   }
@@ -227,15 +170,11 @@
   $('#cMake').onclick = async () => {
     if (working) return;
     if (typeof EV === 'undefined' || !EV) return say('Select an event before creating print cards.');
-    const tid = $('#cTable').value, table = tbl.get(tid) || null;
-    if (!tid) return say('Choose a table first.');
     const l = label(), n = Math.floor(+$('#cCount').value), a = Math.floor(+$('#cAdmits').value) || 1;
     if (!l) return say('Type a batch name first.');
     if (!(n >= 1 && n <= 500)) return say('Cards must be between 1 and 500.');
     if (!(a >= 1 && a <= 10)) return say('Admits must be between 1 and 10.');
-    let ask = `Create ${n} cards in batch ${l} for "${EV.title}", each admitting ${a}?`;
-    if (table) ask = `Create ${n} card(s) for "${tname(table)}", each admitting ${a} (${n * a} people)?` +
-      (n * a > table.seats ? `\n\nWarning: this table has only ${table.seats} seats.` : '');
+    const ask = `Create ${n} cards in batch ${l} for "${EV.title}", each admitting ${a}?`;
     if (!confirm(ask)) return;
     const eventId = EV.id;
     busy(true); say('Creating cards...');
@@ -243,19 +182,8 @@
       const { data, error } = await sb.rpc('create_card_batch', { p_event: eventId, p_count: n, p_admits: a, p_label: l });
       if (error) throw new Error(error.message);
       if (!Array.isArray(data) || !data.length) throw new Error('The database did not confirm the cards were created.');
-      let where = '';
-      if (table) {
-        const rows = await fetchBatchRows(eventId, 'id', l);
-        if (!rows.length) throw new Error('Cards were made but could not be found to assign to the selected table.');
-        for (let i = 0; i < rows.length; i += 100) {
-          const r2 = await sb.rpc('seat_assign', { p_event: eventId, p_rows: rows.slice(i, i + 100).map(r => ({ id: r.id, table_id: table.id })) });
-          if (r2.error) throw new Error('Cards were made but not seated: ' + r2.error.message);
-        }
-        where = ' and seated at ' + tname(table);
-      } else {
-        $('#cLabel').value = l;
-      }
-      say(`Done. ${data.length} print-only cards created in batch ${l}${where}. Download the designer ZIP below.`);
+      $('#cLabel').value = l;
+      say(`Done. ${data.length} print-only cards created in batch ${l}. Download the designer ZIP below.`);
       await refreshPrintBatches();
       if (typeof load === 'function' && EV && EV.id === eventId) load(true);
     } catch (e) {
@@ -265,46 +193,6 @@
     }
   };
 
-  /* ---------- 3. PDF: one guest per A4 page ---------- */
-  const JSPDF_URLS = ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
-  async function loadPdf() {
-    if (window.jspdf && window.jspdf.jsPDF) return;
-    for (const u of JSPDF_URLS) { try { await loadScript(u); if (window.jspdf && window.jspdf.jsPDF) return; } catch (e) { /* next */ } }
-    throw new Error('Could not load the PDF tool. Check your internet or ad-blocker and try again.');
-  }
-  async function downloadPdf(l) {
-    if (typeof EV === 'undefined' || !EV) return say('Select an event first.');
-    if (typeof qrcode !== 'function') return say('The QR tool did not load. Reload the page.');
-    const eventId = EV.id, eventSlug = EV.slug, eventTitle = EV.title;
-    busy(true); say('Loading cards...');
-    try {
-      const rows = await fetchBatchRows(eventId, 'ticket_code,name,card_no,table_id', l);
-      if (!rows.length) throw new Error('No cards found for batch ' + l);
-      if (!tbl.size) await loadTables();
-      await loadPdf();
-      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-      const showText = $('#cShow').checked;
-      for (let i = 0; i < rows.length; i++) {
-        const r = rows[i], t = tbl.get(String(r.table_id)), family = t ? tname(t) : '';
-        const c = qrCanvas(r.ticket_code, showText, 12, 4, family);
-        const w = 150, h = w * c.height / c.width;
-        if (i) pdf.addPage();
-        pdf.setFont('helvetica', 'bold'); pdf.setFontSize(20); pdf.setTextColor(42, 22, 32);
-        pdf.text(String(eventTitle), 105, 28, { align: 'center', maxWidth: 180 });
-        pdf.addImage(c.toDataURL('image/png'), 'PNG', (210 - w) / 2, 45, w, h);
-        pdf.setFont('helvetica', 'normal'); pdf.setFontSize(14); pdf.setTextColor(111, 74, 88);
-        const guestName = /-\d{3}$/.test(String(r.name || '')) ? '' : String(r.name || '');
-        pdf.text('Guest ' + (i + 1) + ' of ' + rows.length + (guestName ? ' · ' + guestName : ''), 105, 45 + h + 12, { align: 'center', maxWidth: 180 });
-        c.width = c.height = 0;
-        if (i % 5 === 0) { say('Page ' + (i + 1) + ' of ' + rows.length + '...'); await pause(); }
-      }
-      pdf.save('qr-cards-' + eventSlug + '-' + l + '.pdf');
-      say('Downloaded a PDF with ' + rows.length + ' pages, one guest per page.');
-    } catch (e) {
-      say('Failed: ' + (e.message || e));
-    } finally { busy(false); }
-  }
-
   /* ---------- 2. download zip ---------- */
   async function downloadZip(l) {
     if (typeof EV === 'undefined' || !EV) return say('Select an event before downloading print cards.');
@@ -313,15 +201,13 @@
     const eventId = EV.id, eventSlug = EV.slug;
     busy(true); say('Loading cards...');
     try {
-      const rows = await fetchBatchRows(eventId, 'ticket_code,name,card_no,plus_ones,table_id', l);
+      const rows = await fetchBatchRows(eventId, 'ticket_code,name,card_no,plus_ones', l);
       if (!rows.length) throw new Error('No cards found for batch ' + l);
-      if (!tbl.size) await loadTables();
-      const t0 = tbl.get(String(rows[0].table_id)), family = t0 ? tname(t0) : '';
       await loadZip();
 
       const showText = $('#cShow').checked;
       const zip = new JSZip();
-      const csv = ['card_no,ticket_code,name,admits,family,@QR'];
+      const csv = ['card_no,ticket_code,name,admits,@QR'];
 
       // preview sheet, drawn as we go (small, never more than about 9 million pixels)
       const cols = 20, t = 100, pad = 20, lh = 22, cw = t + pad, ch = t + pad + lh;
@@ -334,7 +220,7 @@
 
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i], no = String(r.card_no).padStart(3, '0'), file = `card-${no}.png`;
-        const c = qrCanvas(r.ticket_code, showText, 32, 4, family);
+        const c = qrCanvas(r.ticket_code, showText);
         zip.file(file, await toBlob(c));
         try {
           const gx = pad + (i % cols) * cw, gy = pad + Math.floor(i / cols) * ch;
@@ -342,7 +228,7 @@
           sx.fillText(no + ' ' + r.ticket_code, gx + t / 2, gy + t + 15);
         } catch (e) { /* preview is optional */ }
         c.width = c.height = 0;                                       // free the memory right away
-        csv.push([no, r.ticket_code, r.name, (+r.plus_ones || 0) + 1, family, file].map(cell).join(','));
+        csv.push([no, r.ticket_code, r.name, (+r.plus_ones || 0) + 1, file].map(cell).join(','));
         if (i % 5 === 0) { say(`Drawing ${i + 1} of ${rows.length}...`); await pause(); }
       }
       try { zip.file('preview.png', await toBlob(sheet)); } catch (e) { /* preview is optional */ }
@@ -355,10 +241,10 @@
 CONFIDENTIAL: every QR in this folder opens the gate. Do not share it. Delete it after printing.
 
 FILES
-- card-001.png ... : one QR code per card, already with a white border. Do not crop the border.
-  The table/family name is printed in large letters beneath the QR when the cards are seated.${showText ? `
-  The code is also written under the name, as a backup in case the QR is damaged. Keep it with the QR.` : ''}
-- designer-data.csv : card number, code, guest name, people admitted, family/table, and picture file name (column @QR).
+- card-001.png ... : one QR code per card, already with a white border. Do not crop the border.${showText ? `
+  The code is also written under the QR, as a backup in case the QR is damaged. Keep it with the QR.
+  Because of that line, each picture is about 10 percent taller than it is wide. Use a frame with that shape.` : ''}
+- designer-data.csv : card number, code, name, people admitted, and the picture file name (column @QR).
 - preview.png : all QR codes and their codes on one page, for looking only. Do not print from it.
 
 BULK PLACEMENT (InDesign or Affinity Data Merge)
