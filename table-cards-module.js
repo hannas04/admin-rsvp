@@ -313,17 +313,16 @@
     return all;
   }
   function passPng(t, k, total, code) {
-    const W = 700, H = 950, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const W = 800, H = 1000, c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
     const fit = (text, wt, max, min, fam, width) => { let fs = max; do { x.font = wt + ' ' + fs + 'px ' + fam; fs -= 3; } while (x.measureText(text).width > width && fs > min); };
-    x.fillStyle = '#8f1f4c'; fit(String(evo().title), '700', 36, 18, 'Georgia, serif', W - 80); x.fillText(String(evo().title), W / 2, 60);
     const q = qrcode(0, 'M'); q.addData(code); q.make();
-    const n = q.getModuleCount(), cell = Math.max(2, Math.floor(520 / (n + 8))), box = cell * (n + 8), ox = (W - box) / 2, oy = 80;
+    const n = q.getModuleCount(), cell = Math.max(4, Math.floor(720 / (n + 8))), box = cell * (n + 8), ox = (W - box) / 2, oy = 20;
     x.fillStyle = '#000';
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + (j + 4) * cell, oy + (i + 4) * cell, cell, cell);
     const name = tl(t);
-    x.fillStyle = '#2a1620'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 95);
-    x.font = '700 34px "Courier New", monospace'; x.fillStyle = '#6b4a58'; x.fillText(code, W / 2, oy + box + 150);
+    x.fillStyle = '#000'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 90);
+    x.font = '700 60px "Courier New", monospace'; x.fillStyle = '#000'; x.fillText(code, W / 2, oy + box + 170);
     return c;
   }
   gb.onclick = async () => {
