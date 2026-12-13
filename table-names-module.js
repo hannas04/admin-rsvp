@@ -78,6 +78,7 @@
     if (error) return msg(/function|does not exist/i.test(error.message) ? 'Run seating.sql in Supabase first.' : error.message);
     set = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
     tables = (data.tables || []).slice().sort((a, b) => a.no - b.no);
+    if (tables.length) { try { localStorage.setItem('seating-mode-v1-' + ev.id, 'yes'); } catch (e) { /* storage blocked */ } }
     msg(''); paint();
   }
   $('#tnRef').onclick = load;

@@ -195,6 +195,16 @@
       placeTable(t, p.x, p.y);
     });
   }
+  /* put every table from the Table names / Seating tabs on the map if it is not there yet */
+  function autoPlace() {
+    if (!L || !tablesOk) return 0;
+    const before = L.items.filter(i => i.type === 'table').length;
+    placeAll();
+    const n = L.items.filter(i => i.type === 'table').length - before;
+    if (n > 0) setDirty();
+    return n;
+  }
+  const placedNote = n => 'Placed ' + n + ' table' + (n === 1 ? '' : 's') + ' from your table list. Drag them where you want, then press Save hall map.';
   function placeTable(t, x, y) {
     const shape = t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', z = HALL.tableSize(shape, t.seats);
     const it = HALL.norm({ w: L.w, h: L.h, items: [{ id: newId(), type: 'table', tableId: String(t.id), label: tlabel(t), seats: +t.seats || 0, side: t.side || '', shape, x, y, w: z.w, h: z.h }] }).items[0];
@@ -268,8 +278,10 @@
     } else { hasSaved = !!h.data; L = h.data ? HALL.norm(h.data) : HALL.blank(); if (!quiet || !$('#hmMsg').textContent.startsWith('Run')) msg(''); }
     tablesOk = !s.error && !!s.data; tables = tablesOk ? (s.data.tables || []) : [];
     syncTables(); sel = null; dirty = false; sig = ''; undo = []; lastKey = '';
+    const placedNow = autoPlace();
     sh = null; sheetErr = '';
     renderAll();
+    if (placedNow) msg(placedNote(placedNow));
     await refreshSheet();
   }
   async function refreshTables() {
@@ -279,7 +291,7 @@
       if (error || !data || !evo() || String(evo().id) !== String(e.id)) return;
       const before = JSON.stringify(tables);
       tablesOk = true; tables = data.tables || [];
-      if (JSON.stringify(tables) !== before) { syncTables(); renderAll(); }
+      if (JSON.stringify(tables) !== before) { syncTables(); const n = autoPlace(); renderAll(); if (n) msg(placedNote(n)); }
     } catch (x) {
       if (tablesOk) return;
       tablesOk = false;
@@ -647,6 +659,7 @@
   }, 1500);
   setInterval(() => {   /* pick up what the celebrant types, and RSVP changes */
     if (sec.hidden || document.hidden || !L || !seatingOn()) return;
+    if (!drag && !dirty) refreshTables();
     if (!drag && occSig !== JSON.stringify(counts())) afterSheet();
     refreshSheet();
   }, 8000);
