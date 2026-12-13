@@ -235,6 +235,7 @@
       sqlMissing = false; msg(''); setSt('');
       renderAll(); paintBadge();
       await syncTables();
+      await loadWaiters(); if (!sec.hidden && sub === 'vendors') renderVendors();
     } catch (e) { if (my === seqLoad) msg(e.message); }
   }
 
@@ -248,7 +249,7 @@
       if (fresh.length) { chime(); say(fresh.length + ' new food order' + (fresh.length > 1 ? 's' : '')); }
       paintBadge();
       if (!sec.hidden && sub === 'orders') renderOrders();
-      if (!sec.hidden && sub === 'vendors') renderVendors();
+      if (!sec.hidden && sub === 'vendors' && !wbusy && !/INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '')) { await loadWaiters(); renderVendors(); }
     } catch (e) { /* try again next time */ }
   }
   setTimeout(function tick() {
@@ -386,6 +387,7 @@
           <td>${v ? `<span class="fd-vp" style="background:${E(v.color)}">${E(v.name || 'Unnamed')}</span>` : '<span class="pill warn">None</span>'}</td><td>${usedOf(t.id)} / ${t.seats + cfg.extra}</td></tr>`; }).join('')}</tbody></table></div></div>`;
     }
     p.innerHTML = h;
+    cfg.vendors.forEach(v => { const card = p.querySelector('.fd-v[data-id="' + v.id + '"]'); if (card) card.insertAdjacentHTML('beforeend', waiterBlock(v, assign)); });
   }
   function claim(v, kind, key) {         // exclusive: a table, a side and "every other table" each belong to one vendor
     const on = kind === 'all' ? v.all : kind === 'side' ? v.sides.includes(key) : v.tables.includes(key);
@@ -396,6 +398,84 @@
     });
     if (!on) { if (kind === 'all') v.all = true; else if (kind === 'side') v.sides.push(key); else v.tables.push(key); }
   }
+
+  /* ===== WAITERS PER VENDOR (inside Vendors & tables) ===== */
+  let waiters = [], wbusy = false;
+  const wv = () => (cfg.waiterVendor = cfg.waiterVendor || {});
+  async function wrpc(name, args) { const { data, error } = await sb.rpc(name, args); if (error) throw new Error(error.message); return data; }
+  async function loadWaiters() {
+    const id = eid(); if (!id || offline()) return;
+    const { data, error } = await sb.rpc('food_waiter_list', { p_event: id });
+    if (error || eid() !== id) return;
+    waiters = a(data).map(x => ({ id: String(x.id), name: String(x.name || ''), active: x.active !== false, tables: a(x.tables).map(String) }));
+  }
+  const mineW = v => waiters.filter(w => wv()[w.id] === v.id);
+  const wsave = (w, patch) => wrpc('food_waiter_save', Object.assign({ p_event: eid(), p_id: w.id, p_name: w.name, p_tables: w.tables, p_active: w.active }, patch));
+
+  function waiterBlock(v, assign) {
+    const vt = tables.filter(t => assign[t.id] === v.id), ws = mineW(v), vtIds = new Set(vt.map(t => t.id));
+    if (!vt.length) return '<div class="muted" style="margin-top:12px">Give this vendor some tables first, then set how many waiters it brings.</div>';
+    const unserved = vt.filter(t => !ws.some(w => w.tables.includes(t.id)));
+    return `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)">
+      <div class="fd-row"><b>Waiters</b>
+        <label class="fd-chk">How many waiters <input class="in" id="fdWn-${E(v.id)}" type="number" min="0" max="30" value="${ws.length}" style="width:80px;padding:.5em"></label>
+        <button class="btn btn-acc btn-sm" type="button" data-wact="count" data-v="${E(v.id)}">Set</button>
+        <button class="btn btn-line btn-sm" type="button" data-wact="split" data-v="${E(v.id)}"${ws.length ? '' : ' disabled'}>Split ${vt.length} tables evenly</button></div>
+      ${ws.length && unserved.length ? `<p style="color:var(--warn);font-weight:600;margin-top:8px">${unserved.length} table${unserved.length > 1 ? 's have' : ' has'} no waiter yet: ${E(unserved.map(tlabel).join(', '))}</p>` : ''}
+      ${ws.map(w => {
+        const ids = vt.map(t => t.id).concat(w.tables.filter(id => !vtIds.has(id)));
+        return `<div style="margin-top:10px"><div class="fd-row"><input class="in" data-wname="${E(w.id)}" maxlength="40" value="${E(w.name)}" aria-label="Waiter name" style="max-width:240px">
+          <span class="muted">${w.tables.length} table${w.tables.length === 1 ? '' : 's'}</span></div>
+          <div class="fd-chips">${ids.map(id => { const t = tables.find(x => x.id === id); if (!t) return ''; const on = w.tables.includes(id), foreign = !vtIds.has(id);
+            return `<button type="button" class="fd-chip${on ? ' on' : ''}" data-wact="tab" data-w="${E(w.id)}" data-t="${E(id)}"${foreign ? ' style="border-color:var(--bad);color:var(--bad)" title="Not this vendor\'s table. Click to remove."' : ''}>${E(tlabel(t))}</button>`; }).join('')}</div></div>`;
+      }).join('')}</div>`;
+  }
+
+  async function splitFor(v) {
+    const assign = computeAssign(), vt = tables.filter(t => assign[t.id] === v.id), ws = mineW(v).filter(w => w.active);
+    if (!ws.length || !vt.length) return;
+    const per = Math.ceil(vt.length / ws.length);
+    for (let i = 0; i < ws.length; i++) await wsave(ws[i], { p_tables: vt.slice(i * per, (i + 1) * per).map(t => t.id) });
+  }
+
+  sec.addEventListener('click', async e => {
+    const b = e.target.closest('[data-wact]'); if (!b || wbusy) return;
+    const act = b.dataset.wact, v = vendorById(b.dataset.v);
+    wbusy = true;
+    try {
+      if (act === 'count' && v) {
+        const n = Math.max(0, Math.min(30, Math.floor(+($('#fdWn-' + v.id) || {}).value) || 0)), cur = mineW(v);
+        if (n > cur.length) {
+          const before = new Set(waiters.map(w => w.id));
+          for (let k = cur.length + 1; k <= n; k++) await wrpc('food_waiter_save', { p_event: eid(), p_id: null, p_name: (v.name || 'Vendor') + ' waiter ' + k, p_tables: [], p_active: true });
+          await loadWaiters();
+          waiters.filter(w => !before.has(w.id)).forEach(w => { wv()[w.id] = v.id; });
+          touch();
+        } else if (n < cur.length) {
+          const drop = cur.slice(n);
+          if (!confirm('Remove ' + drop.length + ' waiter' + (drop.length > 1 ? 's' : '') + ' from ' + (v.name || 'this vendor') + '? Their links stop working.')) return;
+          for (const w of drop) { await wrpc('food_waiter_delete', { p_event: eid(), p_id: w.id }); delete wv()[w.id]; }
+          touch();
+        }
+        await loadWaiters(); await splitFor(v); say('Waiters updated for ' + (v.name || 'vendor'));
+      } else if (act === 'split' && v) {
+        await splitFor(v); say('Tables shared evenly between the waiters of ' + (v.name || 'vendor'));
+      } else if (act === 'tab') {
+        const w = waiters.find(x => x.id === b.dataset.w); if (!w) return;
+        const t = b.dataset.t, next = w.tables.includes(t) ? w.tables.filter(x => x !== t) : w.tables.concat(t);
+        await wsave(w, { p_tables: next });
+      }
+      await loadWaiters();
+    } catch (err) { say(err.message); }
+    finally { wbusy = false; renderVendors(); }
+  });
+  sec.addEventListener('change', async e => {
+    const id = e.target.dataset && e.target.dataset.wname; if (!id) return;
+    const w = waiters.find(x => x.id === id), nm = e.target.value.trim();
+    if (!w) return;
+    if (!nm) { e.target.value = w.name; return; }
+    try { await wsave(w, { p_name: nm }); await loadWaiters(); say('Name saved'); } catch (err) { say(err.message); }
+  });
 
   /* ================================================================== 3. ORDERS */
   function visible() {
