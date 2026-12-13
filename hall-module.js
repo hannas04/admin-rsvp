@@ -333,16 +333,27 @@
   const missing = m => /function|does not exist|schema cache|Could not find/i.test(m || '');
 
   /* put the Seating tables into the sheet, so the celebrant sees them */
+  /* people already covered by table gate passes, per table */
+  function cardPeople() {
+    const m = {};
+    if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => { if (g.source === 'batch' && g.table_id && g.status === 'attending') m[String(g.table_id)] = (m[String(g.table_id)] || 0) + 1 + (+g.plus_ones || 0); });
+    return m;
+  }
   function linkTables() {
     if (!tablesOk) return;
     const D = sh.doc, ids = new Set(tables.map(t => String(t.id)));
     D.tables = D.tables.filter(t => !t.tid || ids.has(t.tid) || D.guests.some(g => g.t === t.k));
     D.tables.forEach(t => { if (t.tid && !ids.has(t.tid)) t.tid = ''; });
+    const cardsAt = cardPeople();
     tables.forEach(t => {
-      const tid = String(t.id), name = tlabel(t).slice(0, 40), seats = +t.seats || 8;
+      const tid = String(t.id), name = tlabel(t).slice(0, 40), total = +t.seats || 8, left = total - (cardsAt[tid] || 0);
       let row = D.tables.find(x => x.tid === tid) || D.tables.find(x => !x.tid && low(x.name) === low(name));
-      if (!row) D.tables.push({ k: 't_' + tid.slice(0, 38), tid, name, seats });
-      else Object.assign(row, { tid, name, seats });
+      if (left <= 0) {
+        if (row && !D.guests.some(g => g.t === row.k)) D.tables = D.tables.filter(x => x !== row);
+        return;
+      }
+      if (!row) D.tables.push({ k: 't_' + tid.slice(0, 38), tid, name, seats: Math.min(60, left) });
+      else Object.assign(row, { tid, name, seats: Math.min(60, left) });
     });
   }
   async function refreshSheet() {
@@ -403,6 +414,9 @@
     note.innerHTML = fresh.length ? `<div class="hm-note"><span>The celebrant added <b>${fresh.length}</b> new table${fresh.length > 1 ? 's' : ''}.</span><button class="btn btn-acc btn-sm" type="button" data-hm="mktables">Put on my map</button></div>` : '';
     const title = `<h3>Celebrant's guest list</h3><p class="muted">Send her the link. She types everyone who is coming, table by table, like a spreadsheet. It shows here and on your map, and you arrange them.</p>`;
     if (!sh) { box.innerHTML = title + `<p style="margin-top:8px;font-weight:600">${E(sheetErr || 'Loading...')}</p><button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>`; return; }
+    const cardsAt = cardPeople(), done = tables.filter(t => (+t.seats || 0) > 0 && (cardsAt[String(t.id)] || 0) >= (+t.seats || 0));
+    const passTotal = Object.values(cardsAt).reduce((s, n) => s + n, 0);
+    const doneHtml = `<div class="hm-note" style="margin-top:10px"><span><b>${passTotal}</b> guests already have table gate passes. ${done.length ? '<b>' + done.length + '</b> table' + (done.length > 1 ? 's are' : ' is') + ' complete: ' + E(done.map(t => tlabel(t) + ' (' + (cardsAt[String(t.id)]) + '/' + t.seats + ')').join(', ')) + '. No more guests can be added there.' : 'No table is complete yet.'}</span></div>`;
     const G = sh.doc.guests.filter(g => g.name.trim()), total = G.reduce((a, g) => a + 1 + g.plus, 0);
     const known = new Set(sh.doc.tables.map(t => t.k));
     const options = g => sh.doc.tables.map(t => `<option value="${E(t.k)}"${g.t === t.k ? ' selected' : ''}>${E(t.name)}</option>`).join('') + `<option value=""${known.has(g.t) ? '' : ' selected'}>No table</option>`;
@@ -414,7 +428,7 @@
         <input class="in" data-addg="${E(t.k)}" maxlength="60" placeholder="Add a name and press Enter" style="width:100%;margin-top:8px"></div>`;
     };
     const loose = G.filter(g => !known.has(g.t));
-    box.innerHTML = title + `<p class="muted hq-link" style="margin-top:8px">${E(sheetUrl())}</p>
+    box.innerHTML = title + `<p class="muted hq-link" style="margin-top:8px">${E(sheetUrl())}</p>` + doneHtml + `
       <div class="hm-act" style="margin-top:8px"><button class="btn btn-acc btn-sm" type="button" data-hm="wa">Send on WhatsApp</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="copylist">Copy link</button>
         <a class="btn btn-line btn-sm" target="_blank" rel="noopener noreferrer" href="${E(sheetUrl())}">Open the sheet</a>
