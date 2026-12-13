@@ -190,6 +190,9 @@
   let cat = 'all';
   const bKey = () => 'seat-budget-v1-' + evId();
   const getBudget = () => { let b; try { b = Object.assign({ rsvp: 0, cards: 0, form: 0 }, JSON.parse(lsGet(bKey()) || '{}')); } catch (e) { b = { rsvp: 0, cards: 0, form: 0 }; } b.cards = seatedIn('cards'); return b; };
+  const hasPasses = id => guests().some(g => g.source === 'batch' && g.table_id && same(g.table_id, id));
+  const formAt = () => (typeof window.hallSheetAt === 'function' ? window.hallSheetAt() : {});
+  const locked = id => hasPasses(id) || (formAt()[String(id)] || 0) > 0;
   const catOf = g => g.source === 'batch' ? 'cards' : 'rsvp';
   const seatedIn = c => guests().filter(g => g.table_id && catOf(g) === c).reduce((s, g) => s + party(g), 0);
   const formStats = () => { const h = typeof window.hallSheetStats === 'function' ? window.hallSheetStats() : { on: false }; return h.on ? h : { on: false, total: 0, unseated: 0 }; };
@@ -263,6 +266,7 @@
     const g = guests().find(x => same(x.id, gid));
     if (!g) return;
     if (tableId && !fits(tableId, g)) return note('That table does not have enough free seats.');
+    if (tableId && catOf(g) === 'rsvp' && locked(tableId)) return note('That table is complete with QR passes or the celebrant\'s form. RSVP guests go on ordinary tables.');
     if (tableId && !g.table_id && catOf(g) !== 'cards') { const c = catOf(g), lim = getBudget()[c]; if (lim && seatedIn(c) + party(g) > lim) return note(CATS[c] + ' budget is full (' + lim + ' seats). Raise it in the Seat budget box.'); }
     assign([{ id: g.id, table_id: tableId || null }]);
   }
@@ -319,7 +323,7 @@
     const sides = S.settings.wedding
       ? `<span class="sb-sg"><button type="button" data-side="groom" class="${g.side === 'groom' ? 'on groom' : ''}" title="${E(sideLabel('groom'))}">G</button><button type="button" data-side="bride" class="${g.side === 'bride' ? 'on bride' : ''}" title="${E(sideLabel('bride'))}">B</button></span>`
       : '';
-    const opts = S.tables.map(x => {
+    const opts = S.tables.filter(x => !locked(x.id) || (g.table_id && same(g.table_id, x.id))).map(x => {
       const mine = g.table_id && same(g.table_id, x.id);
       const free = x.seats - used(x.id) + (mine ? party(g) : 0);
       return `<option value="${E(x.id)}" ${mine ? 'selected' : ''} ${(!mine && free < party(g)) ? 'disabled' : ''}>${E(tlabel(x))} (${free} free)</option>`;
@@ -330,16 +334,13 @@
   }
 
   function renderFormGuests() {
-    const list = typeof window.hallSheetList === 'function' ? window.hallSheetList() : null, host = $('#sbList');
-    if (!list) { host.innerHTML = '<div class="muted" style="padding:14px">Turn on the celebrant\'s guest list in the Hall map tab first.</div>'; return; }
-    const at = window.hallSheetAt(), q = S.q.trim().toLowerCase();
-    const l = list.filter(g => !q || g.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
-    host.innerHTML = l.length ? l.map(g => {
-      const n = 1 + g.plus;
-      const opts = S.tables.map(x => { const free = x.seats - used(x.id) - (at[String(x.id)] || 0); return `<option value="${E(x.id)}"${free < n ? ' disabled' : ''}>${E(tlabel(x))} (${free} free)</option>`; }).join('');
-      return `<div class="sb-g" data-fk="${E(g.k)}"><div class="sb-gn"><b>${E(g.name)}</b><small>${n} seat${n > 1 ? 's' : ''} \u00b7 Celebrant's list</small></div>
-        <select class="in sb-as" data-fassign aria-label="Seat ${E(g.name)} at"><option value="">Seat at\u2026</option>${opts}</select></div>`;
-    }).join('') : '<div class="muted" style="padding:14px;text-align:center">Everyone on her list has a table.</div>';
+    const host = $('#sbList');
+    if (typeof window.hallSheetList !== 'function' || window.hallSheetList() === null) { host.innerHTML = '<div class="muted" style="padding:14px">The celebrant\'s guest list is off. Turn it on in the Hall map tab.</div>'; return; }
+    const at = formAt(), rows = S.tables.filter(t => at[String(t.id)]);
+    host.innerHTML = rows.length ? rows.map(t => { const n = at[String(t.id)], full = n >= t.seats;
+      return `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(tlabel(t))}</b><small>${n} of ${t.seats} seats, filled in by the celebrant</small></div>
+        <span class="sb-sd ${full ? 'groom' : ''}" style="${full ? '' : 'background:rgba(217,138,28,.18);color:var(--warn)'}">${full ? '\u2713 Complete' : (t.seats - n) + ' free'}</span></div>`; }).join('')
+      : '<div class="muted" style="padding:14px;text-align:center">No guests from the celebrant\'s form yet.</div>';
   }
   $('#sbList').addEventListener('change', async e => {
     if (!e.target.hasAttribute('data-fassign') || !e.target.value) return;
@@ -360,7 +361,6 @@
       return `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(tlabel(t))}</b><small>${n} of ${t.seats} seats \u00b7 ${n} QR pass${n === 1 ? '' : 'es'} ready</small></div>
         <span class="sb-sd ${full ? 'groom' : ''}" style="${full ? '' : 'background:rgba(217,138,28,.18);color:var(--warn)'}">${full ? '\u2713 Complete' : (t.seats - n) + ' free'}</span></div>`; }).join('')
       : '<div class="muted" style="padding:14px;text-align:center">No table has gate passes yet. Use the Table cards tab to create them.</div>') +
-      (without.length ? `<div class="muted" style="padding:10px 4px">No passes yet: ${E(without.map(tlabel).join(', '))}</div>` : '') +
       (loose.length ? '<div class="muted" style="padding:10px 4px;font-weight:600">Cards without a table:</div>' + loose.sort(byName).map(guestRow).join('') : '');
   }
 
@@ -384,7 +384,7 @@
   }
 
   function tableCard(t, gs) {
-    const u = used(t.id), pct = Math.min(100, Math.round(u / t.seats * 100));
+    const fm = formAt()[String(t.id)] || 0, u = used(t.id) + fm, pct = Math.min(100, Math.round(u / t.seats * 100));
     const cls = u > t.seats ? 'bad' : u === t.seats ? 'full' : '';
     const here = gs.filter(g => g.table_id && same(g.table_id, t.id)).sort(byName);
     const passes = here.filter(g => g.source === 'batch' && String(g.name) === tlabel(t));
@@ -396,10 +396,10 @@
       }).join('');
     const badge = S.settings.wedding && t.side ? `<span class="sb-sd ${t.side}">${E(sideLabel(t.side))}</span>` : '';
     return `<div class="sb-t ${cls}" data-tid="${E(t.id)}">
-      <div class="sb-th"><input type="checkbox" data-tpick="${E(t.id)}"${pick.has(String(t.id)) ? ' checked' : ''} aria-label="Select ${E(tlabel(t))}"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div><button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button></div>
+      <div class="sb-th"><input type="checkbox" data-tpick="${E(t.id)}"${pick.has(String(t.id)) ? ' checked' : ''} aria-label="Select ${E(tlabel(t))}"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div>${locked(t.id) ? '<span class="sb-sd groom">\u2713 Complete</span>' : '<button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button>'}</div>
       <div class="sb-bar"><i style="width:${pct}%"></i></div>
       <div class="sb-cnt">${u} / ${t.seats} seats${u > t.seats ? ' \u00b7 over capacity' : ''}</div>
-      <div class="sb-ts">${chips || '<span class="muted">Drop guests here</span>'}</div></div>`;
+      <div class="sb-ts">${((fm ? `<span class="sb-c">Celebrant's form <em>\u00d7${fm}</em></span>` : '') + chips) || '<span class="muted">Drop guests here</span>'}</div></div>`;
   }
 
   function renderTables() {
@@ -415,6 +415,9 @@
       note = `<b>RSVP guests:</b> ${ppl(g => g.source !== 'batch')} people, ${need} not seated. Free seats: ${free}. ` +
         (need > free ? `<span style="color:var(--bad);font-weight:600">Short by ${need - free} seats. Create exactly ${need - free} in the Table names tab.</span>` : '<span style="color:var(--ok);font-weight:600">Enough seats.</span>');
     }
+    if (cat === 'rsvp') list = S.tables.filter(t => !locked(t.id));
+    else if (cat === 'cards') list = S.tables.filter(t => hasPasses(t.id));
+    else if (cat === 'form') list = S.tables.filter(t => (formAt()[String(t.id)] || 0) > 0);
     let tg = 0; try { tg = +lsGet('party-size-v1-' + evId()) || 0; } catch (e) { /* ignore */ }
     const seats = S.tables.reduce((s, t) => s + t.seats, 0), total = ppl(() => true);
     const top = `<div class="box" style="grid-column:1/-1;margin:0">${note ? note + '<br>' : ''}<b>All guests:</b> ${total}${tg ? ' of party size ' + tg : ''} \u00b7 seats: ${seats}` +
@@ -688,7 +691,7 @@
     let rows = []; let left = 0;
     for (const g of todo) {
       const n = party(g);
-      const cand = S.tables.filter(t => free[t.id] >= n && (!apart || !g.side || !owner[t.id] || owner[t.id] === g.side));
+      const cand = S.tables.filter(t => !locked(t.id) && free[t.id] >= n && (!apart || !g.side || !owner[t.id] || owner[t.id] === g.side));
       const rank = t => (g.side && owner[t.id] === g.side) ? 0 : (!owner[t.id] ? 1 : 2);
       cand.sort((a, b) => rank(a) - rank(b) || a.no - b.no);
       const t = cand[0];
