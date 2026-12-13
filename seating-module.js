@@ -189,7 +189,7 @@
   const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : null);
   let cat = 'all';
   const bKey = () => 'seat-budget-v1-' + evId();
-  const getBudget = () => { try { return Object.assign({ rsvp: 0, cards: 0, form: 0 }, JSON.parse(lsGet(bKey()) || '{}')); } catch (e) { return { rsvp: 0, cards: 0, form: 0 }; } };
+  const getBudget = () => { let b; try { b = Object.assign({ rsvp: 0, cards: 0, form: 0 }, JSON.parse(lsGet(bKey()) || '{}')); } catch (e) { b = { rsvp: 0, cards: 0, form: 0 }; } b.cards = seatedIn('cards'); return b; };
   const catOf = g => g.source === 'batch' ? 'cards' : 'rsvp';
   const seatedIn = c => guests().filter(g => g.table_id && catOf(g) === c).reduce((s, g) => s + party(g), 0);
   const formStats = () => { const h = typeof window.hallSheetStats === 'function' ? window.hallSheetStats() : { on: false }; return h.on ? h : { on: false, total: 0, unseated: 0 }; };
@@ -263,7 +263,7 @@
     const g = guests().find(x => same(x.id, gid));
     if (!g) return;
     if (tableId && !fits(tableId, g)) return note('That table does not have enough free seats.');
-    if (tableId && !g.table_id) { const c = catOf(g), lim = getBudget()[c]; if (lim && seatedIn(c) + party(g) > lim) return note(CATS[c] + ' budget is full (' + lim + ' seats). Raise it in the Seat budget box.'); }
+    if (tableId && !g.table_id && catOf(g) !== 'cards') { const c = catOf(g), lim = getBudget()[c]; if (lim && seatedIn(c) + party(g) > lim) return note(CATS[c] + ' budget is full (' + lim + ' seats). Raise it in the Seat budget box.'); }
     assign([{ id: g.id, table_id: tableId || null }]);
   }
 
@@ -306,7 +306,7 @@
     if (!f.some(x => x[0] === S.filter)) S.filter = 'unseated';
     const cb = [['all', 'All guests'], ['rsvp', 'RSVP'], ['cards', 'Table cards'], ['form', "Celebrant's form"]]
       .map(([k, l]) => `<button type="button" class="sb-f${cat === k ? ' on' : ''}" data-cat="${k}" style="font-weight:700">${E(l)}</button>`).join('');
-    $('#sbFil').innerHTML = cb + (cat === 'form' ? '' : '<br>' + f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join(''));
+    $('#sbFil').innerHTML = cb + (cat === 'form' || cat === 'cards' ? '' : '<br>' + f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join(''));
   }
 
   $('#sbFil').addEventListener('click', e => {
@@ -351,8 +351,22 @@
     renderSeating();
   });
 
+  function renderCardTables() {
+    const gs = guests().filter(g => g.source === 'batch' && g.table_id), host = $('#sbList');
+    const at = {}; gs.forEach(g => { at[String(g.table_id)] = (at[String(g.table_id)] || 0) + party(g); });
+    const withP = S.tables.filter(t => at[String(t.id)]), without = S.tables.filter(t => !at[String(t.id)]);
+    const loose = guests().filter(g => g.source === 'batch' && !g.table_id);
+    host.innerHTML = (withP.length ? withP.map(t => { const n = at[String(t.id)], full = n >= t.seats;
+      return `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(tlabel(t))}</b><small>${n} of ${t.seats} seats \u00b7 ${n} QR pass${n === 1 ? '' : 'es'} ready</small></div>
+        <span class="sb-sd ${full ? 'groom' : ''}" style="${full ? '' : 'background:rgba(217,138,28,.18);color:var(--warn)'}">${full ? '\u2713 Complete' : (t.seats - n) + ' free'}</span></div>`; }).join('')
+      : '<div class="muted" style="padding:14px;text-align:center">No table has gate passes yet. Use the Table cards tab to create them.</div>') +
+      (without.length ? `<div class="muted" style="padding:10px 4px">No passes yet: ${E(without.map(tlabel).join(', '))}</div>` : '') +
+      (loose.length ? '<div class="muted" style="padding:10px 4px;font-weight:600">Cards without a table:</div>' + loose.sort(byName).map(guestRow).join('') : '');
+  }
+
   function renderGuests() {
     if (cat === 'form') return renderFormGuests();
+    if (cat === 'cards') return renderCardTables();
     let list = guests();
     const f = S.filter;
     if (f === 'unseated') list = list.filter(g => !g.table_id);
@@ -389,7 +403,7 @@
   }
 
   function renderTables() {
-    const gs = guests(), f = S.filter, ppl = p => gs.filter(p).reduce((s, g) => s + party(g), 0);
+    const gs = guests(), f = cat === 'cards' ? 'cards' : cat === 'rsvp' ? 'forms' : S.filter, ppl = p => gs.filter(p).reduce((s, g) => s + party(g), 0);
     const here = t => gs.filter(g => g.table_id && same(g.table_id, t.id));
     let list = S.tables, note = '';
     if (f === 'cards') {
@@ -421,8 +435,8 @@
   function renderBudget() {
     const tg = partySize(), b = getBudget(), sum = b.rsvp + b.cards + b.form, f = formStats();
     const seated = { rsvp: seatedIn('rsvp'), cards: seatedIn('cards'), form: f.total - f.unseated };
-    const box = k => `<label class="muted">${CATS[k]} seats<input class="in" data-bud="${k}" type="number" min="0" value="${b[k] || ''}" placeholder="0" style="margin-top:4px">
-      <small style="color:${b[k] && seated[k] > b[k] ? 'var(--bad)' : 'var(--soft)'}">${seated[k]} seated${b[k] ? ' of ' + b[k] : ''}</small></label>`;
+    const box = k => `<label class="muted">${CATS[k]} seats${k === 'cards' ? ' (automatic)' : ''}<input class="in" data-bud="${k}" type="number" min="0" value="${b[k] || ''}" placeholder="0" style="margin-top:4px"${k === 'cards' ? ' disabled' : ''}>
+      <small style="color:${k !== 'cards' && b[k] && seated[k] > b[k] ? 'var(--bad)' : 'var(--soft)'}">${k === 'cards' ? 'from the QR passes already made' : seated[k] + ' seated' + (b[k] ? ' of ' + b[k] : '')}</small></label>`;
     bud.innerHTML = `<h3>Seat budget</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:start">
       <label class="muted">Total guests (party size)<input class="in" data-bud="party" type="number" min="0" value="${tg || ''}" placeholder="e.g. 200" style="margin-top:4px"></label>
       ${box('rsvp')}${box('cards')}${box('form')}</div>
@@ -683,7 +697,7 @@
       if (apart && g.side && !owner[t.id]) owner[t.id] = g.side;
       rows.push({ id: g.id, table_id: t.id });
     }
-    const cap = {}; ['rsvp', 'cards'].forEach(c => { const l = getBudget()[c]; cap[c] = l ? l - seatedIn(c) : Infinity; });
+    const cap = { cards: Infinity }; ['rsvp'].forEach(c => { const l = getBudget()[c]; cap[c] = l ? l - seatedIn(c) : Infinity; });
     rows = rows.filter(r => { const g = gs.find(x => same(x.id, r.id)), c = catOf(g); if (cap[c] >= party(g)) { cap[c] -= party(g); return true; } left++; return false; });
     if (!rows.length) return note(left ? 'No free seats left or budget remaining. Add tables/seats or raise the Seat budget.' : 'Everybody is already seated.');
     await assign(rows);
