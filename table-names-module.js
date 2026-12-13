@@ -8,6 +8,10 @@
   const say = t => { if (typeof toast === 'function') toast(t); };
   const evo = () => (typeof EV !== 'undefined' && EV ? EV : null);
   const party = g => 1 + (+g.plus_ones || 0);
+  const sizeKey = () => 'party-size-v1-' + (evo() ? evo().id : '');
+  const target = () => { try { return +localStorage.getItem(sizeKey()) || 0; } catch (e) { return 0; } };
+  const pickedDel = new Set();
+  let fillPer = 10;
   let tables = [], set = { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, busy = false;
 
   const btn = document.createElement('button');
@@ -29,7 +33,8 @@
       <div id="tnBoxes" style="margin-top:10px"></div>
       <p class="muted" style="margin:8px 0">One table per line. Add a number after a comma for different seats, e.g. <b>Kayode Family, 12</b>. Names already used are skipped.</p>
       <button class="btn btn-acc" id="tnAdd" type="button">Add these tables</button></div>
-    <div class="box"><h3>2. Tables so far</h3><div id="tnList" class="muted">Loading...</div></div></div>`;
+    <div class="box"><h3>2. Tables so far</h3><div id="tnList" class="muted">Loading...</div></div></div>
+    <div class="box" id="tnFix" style="margin-top:14px"></div>`;
   main.appendChild(sec);
 
   btn.onclick = () => {
@@ -66,8 +71,27 @@
       <div class="c hl"><small>Total people</small><b>${total}</b><span>RSVP + cards</span></div>
       <div class="c"><small>Seats at ${tables.length} tables</small><b>${seats}</b><span style="color:${diff < 0 ? 'var(--bad)' : 'var(--ok)'}">${diff < 0 ? 'Short by ' + (-diff) : diff + ' spare'}</span></div></div>`;
     const used = {}; all.forEach(g => { if (g.table_id) used[String(g.table_id)] = (used[String(g.table_id)] || 0) + party(g); });
-    $('#tnList').innerHTML = tables.length ? `<div class="tw"><table style="min-width:0"><thead><tr><th>Table</th>${set.wedding ? '<th>Side</th>' : ''}<th>Seats</th><th>Seated</th></tr></thead><tbody>${
-      tables.map(t => `<tr><td><b>${E(tl(t))}</b></td>${set.wedding ? '<td class="muted">' + E(sideName(t.side)) + '</td>' : ''}<td>${t.seats}</td><td>${used[String(t.id)] || 0}</td></tr>`).join('')}</tbody></table></div>` : 'No tables yet.';
+    [...pickedDel].forEach(id => { if (!tables.some(t => String(t.id) === id)) pickedDel.delete(id); });
+    $('#tnList').innerHTML = tables.length ? `<div class="hm-act" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        <button class="btn btn-line btn-sm" type="button" data-tn="all">Select all</button>
+        <button class="btn btn-line btn-sm" type="button" data-tn="empty">Select empty tables</button>
+        <button class="btn btn-line btn-sm" type="button" data-tn="none">Clear</button>
+        <button class="btn btn-sm" style="border:1px solid var(--bad);color:var(--bad)" type="button" data-tn="del"${pickedDel.size ? '' : ' disabled'}>Delete selected (${pickedDel.size})</button></div>
+      <div class="tw"><table style="min-width:0"><thead><tr><th></th><th>Table</th>${set.wedding ? '<th>Side</th>' : ''}<th>Seats</th><th>Seated</th></tr></thead><tbody>${
+      tables.map(t => `<tr><td><input type="checkbox" data-pick="${E(t.id)}"${pickedDel.has(String(t.id)) ? ' checked' : ''}></td><td><b>${E(tl(t))}</b></td>${set.wedding ? '<td class="muted">' + E(sideName(t.side)) + '</td>' : ''}<td>${t.seats}</td><td>${used[String(t.id)] || 0}</td></tr>`).join('')}</tbody></table></div>` : 'No tables yet.';
+    window.tnUsed = used;
+    const tg = target(), left = tg - seats;
+    let fx = '<h3>3. Create exactly the tables you still need</h3>';
+    if (!tg) fx += '<p class="muted">First type the expected party size on the Overview tab (for example 200). Then this box shows how many tables are still needed, and creates only those.</p>';
+    else if (left <= 0) fx += `<p style="color:var(--ok);font-weight:600">\u2713 ${tables.length} tables give ${seats} seats for a party of ${tg}. No more tables needed.</p>` + (left < 0 ? `<p style="color:var(--warn)">${-left} seats more than the party. Delete tables with the list on the right.</p>` : '');
+    else {
+      const per = Math.max(1, Math.min(60, fillPer)), full = Math.floor(left / per), rem = left % per;
+      fx += `<p>Party size <b>${tg}</b> \u00b7 seats so far <b>${seats}</b> \u00b7 still needed <b>${left}</b> seats.</p>
+        <label class="muted">Seats per table<input class="in" id="tnPer" type="number" min="1" max="60" value="${per}" style="width:120px;margin-top:4px"></label>
+        <p style="margin:10px 0;font-weight:600">This will create <b>${full}</b> table${full === 1 ? '' : 's'} of ${per} seats${rem ? ' and 1 table of ' + rem + ' seats' : ''} = exactly ${left} seats.</p>
+        <button class="btn btn-acc" id="tnFill" type="button">Create these tables</button>`;
+    }
+    $('#tnFix').innerHTML = fx;
     boxes();
   }
 
@@ -92,6 +116,46 @@
   $('#tnWed').addEventListener('change', saveWed);
   $('#tnGL').addEventListener('change', saveWed); $('#tnBL').addEventListener('change', saveWed);
 
+  $('#tnFix').addEventListener('change', e => { if (e.target.id === 'tnPer') { fillPer = Math.max(1, Math.min(60, +e.target.value || 10)); paint(); } });
+  $('#tnFix').addEventListener('click', async e => {
+    if (!e.target.closest('#tnFill') || busy) return;
+    const ev = evo(), tg = target(), seats = tables.reduce((s, t) => s + (+t.seats || 0), 0), left = tg - seats;
+    if (!ev || left <= 0) return;
+    const per = Math.max(1, Math.min(60, fillPer)), plan = [];
+    for (let k = 0; k < Math.floor(left / per); k++) plan.push(per);
+    if (left % per) plan.push(left % per);
+    if (!confirm('Create ' + plan.length + ' tables (' + left + ' seats) for "' + ev.title + '"?')) return;
+    busy = true; let n = 0, bad = '';
+    for (const s of plan) {
+      msg('Creating ' + (n + 1) + ' of ' + plan.length + '...');
+      const { error } = await sb.rpc('seating_save_table', { p_event: ev.id, p_id: null, p_name: '', p_seats: s, p_side: '', p_shape: 'round' });
+      if (error) { bad = error.message; break; } n++;
+    }
+    busy = false; await load(); msg('Created ' + n + ' table' + (n === 1 ? '' : 's') + (bad ? '. Stopped: ' + bad : '.'));
+  });
+  $('#tnList').addEventListener('change', e => { const id = e.target.dataset && e.target.dataset.pick; if (!id) return; e.target.checked ? pickedDel.add(id) : pickedDel.delete(id); paint(); });
+  $('#tnList').addEventListener('click', async e => {
+    const a = e.target.closest('[data-tn]'); if (!a || busy) return;
+    const k = a.dataset.tn, used = window.tnUsed || {};
+    if (k === 'all') tables.forEach(t => pickedDel.add(String(t.id)));
+    else if (k === 'none') pickedDel.clear();
+    else if (k === 'empty') tables.forEach(t => { if (!(used[String(t.id)] > 0)) pickedDel.add(String(t.id)); });
+    else if (k === 'del') {
+      const ev = evo(), ids = [...pickedDel]; if (!ev || !ids.length) return;
+      const seated = ids.reduce((s, id) => s + (used[id] || 0), 0);
+      if (!confirm('Delete ' + ids.length + ' table' + (ids.length > 1 ? 's' : '') + '?' + (seated ? '\n' + seated + ' seated people will become unseated.' : '') + '\nThis cannot be undone.')) return;
+      busy = true; let n = 0, bad = '';
+      for (const id of ids) {
+        msg('Deleting ' + (n + 1) + ' of ' + ids.length + '...');
+        const { error } = await sb.rpc('seating_delete_table', { p_event: ev.id, p_id: id });
+        if (error) { bad = error.message; break; } n++; pickedDel.delete(id);
+      }
+      busy = false; await load(); if (typeof window.load === 'function') window.load(true);
+      msg('Deleted ' + n + ' table' + (n === 1 ? '' : 's') + (bad ? '. Stopped: ' + bad : '.'));
+      return;
+    }
+    paint();
+  });
   $('#tnAdd').onclick = async () => {
     const ev = evo(); if (!ev || busy) return;
     const dflt = Math.max(1, Math.min(60, +$('#tnSeats').value || 10));
@@ -105,6 +169,11 @@
       have.add(key); jobs.push({ name, seats: Math.max(1, Math.min(60, +m[2] || dflt)), side: sd });
     }));
     const todo = jobs.filter(j => !j.skip); if (!todo.length) return msg(jobs.length ? 'All of those names already exist.' : 'Type at least one table name.');
+    const tg = target();
+    if (tg) {
+      const have2 = tables.reduce((s, t) => s + (+t.seats || 0), 0), add2 = todo.reduce((s, j) => s + j.seats, 0);
+      if (have2 + add2 > tg) return msg('Not added: these tables give ' + (have2 + add2) + ' seats but the party is ' + tg + '. Only ' + Math.max(0, tg - have2) + ' more seats are needed. Remove a name or lower the seats.');
+    }
     if (!confirm('Add ' + todo.length + ' table' + (todo.length > 1 ? 's' : '') + ' to "' + ev.title + '"?')) return;
     busy = true; $('#tnAdd').disabled = true; let n = 0, bad = '';
     try {

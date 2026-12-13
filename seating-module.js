@@ -347,9 +347,25 @@
   }
 
   function renderTables() {
-    const gs = guests();
-    $('#sbTables').innerHTML = S.tables.length ? S.tables.map(t => tableCard(t, gs)).join('')
-      : '<div class="sb-empty">No tables yet.<br>Click <b>+ Add table</b> and choose how many tables and how many seats each.</div>';
+    const gs = guests(), f = S.filter, ppl = p => gs.filter(p).reduce((s, g) => s + party(g), 0);
+    const here = t => gs.filter(g => g.table_id && same(g.table_id, t.id));
+    let list = S.tables, note = '';
+    if (f === 'cards') {
+      list = S.tables.filter(t => here(t).some(g => g.source === 'batch'));
+      note = `<b>Table cards:</b> ${ppl(g => g.source === 'batch')} people on ${list.length} table${list.length === 1 ? '' : 's'}.`;
+    } else if (f === 'forms') {
+      const free = S.tables.reduce((s, t) => s + Math.max(0, t.seats - used(t.id)), 0), need = ppl(g => g.source !== 'batch' && !g.table_id);
+      list = S.tables.filter(t => used(t.id) < t.seats || here(t).some(g => g.source !== 'batch'));
+      note = `<b>RSVP guests:</b> ${ppl(g => g.source !== 'batch')} people, ${need} not seated. Free seats: ${free}. ` +
+        (need > free ? `<span style="color:var(--bad);font-weight:600">Short by ${need - free} seats. Create exactly ${need - free} in the Table names tab.</span>` : '<span style="color:var(--ok);font-weight:600">Enough seats.</span>');
+    }
+    let tg = 0; try { tg = +lsGet('party-size-v1-' + evId()) || 0; } catch (e) { /* ignore */ }
+    const seats = S.tables.reduce((s, t) => s + t.seats, 0), total = ppl(() => true);
+    const top = `<div class="box" style="grid-column:1/-1;margin:0">${note ? note + '<br>' : ''}<b>All guests:</b> ${total}${tg ? ' of party size ' + tg : ''} \u00b7 seats: ${seats}` +
+      (tg && total > tg ? ` <span style="color:var(--bad);font-weight:600">\u00b7 over the party size by ${total - tg}</span>` : '') +
+      (tg && seats > tg ? ` <span style="color:var(--warn);font-weight:600">\u00b7 ${seats - tg} more seats than the party</span>` : '') + '</div>';
+    $('#sbTables').innerHTML = top + (list.length ? list.map(t => tableCard(t, gs)).join('')
+      : '<div class="sb-empty">No tables for this view yet.<br>Add tables in the <b>Table names</b> tab.</div>');
   }
 
   function renderSeating() {
