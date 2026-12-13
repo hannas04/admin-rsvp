@@ -187,6 +187,9 @@
   const used = id => guests().filter(g => g.table_id && same(g.table_id, id)).reduce((s, g) => s + party(g), 0);
   const byName = (a, b) => String(a.name).localeCompare(String(b.name));
   const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : null);
+  const pick = new Set();
+  const partySize = () => { try { return +lsGet('party-size-v1-' + evId()) || 0; } catch (e) { return 0; } };
+  const seatsNow = () => S.tables.reduce((s, t) => s + (+t.seats || 0), 0);
 
   async function rpc(name, args) {
     const { data, error } = await sb.rpc(name, args);
@@ -340,7 +343,7 @@
       }).join('');
     const badge = S.settings.wedding && t.side ? `<span class="sb-sd ${t.side}">${E(sideLabel(t.side))}</span>` : '';
     return `<div class="sb-t ${cls}" data-tid="${E(t.id)}">
-      <div class="sb-th"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div><button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button></div>
+      <div class="sb-th"><input type="checkbox" data-tpick="${E(t.id)}"${pick.has(String(t.id)) ? ' checked' : ''} aria-label="Select ${E(tlabel(t))}"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div><button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button></div>
       <div class="sb-bar"><i style="width:${pct}%"></i></div>
       <div class="sb-cnt">${u} / ${t.seats} seats${u > t.seats ? ' \u00b7 over capacity' : ''}</div>
       <div class="sb-ts">${chips || '<span class="muted">Drop guests here</span>'}</div></div>`;
@@ -364,7 +367,13 @@
     const top = `<div class="box" style="grid-column:1/-1;margin:0">${note ? note + '<br>' : ''}<b>All guests:</b> ${total}${tg ? ' of party size ' + tg : ''} \u00b7 seats: ${seats}` +
       (tg && total > tg ? ` <span style="color:var(--bad);font-weight:600">\u00b7 over the party size by ${total - tg}</span>` : '') +
       (tg && seats > tg ? ` <span style="color:var(--warn);font-weight:600">\u00b7 ${seats - tg} more seats than the party</span>` : '') + '</div>';
-    $('#sbTables').innerHTML = top + (list.length ? list.map(t => tableCard(t, gs)).join('')
+    [...pick].forEach(id => { if (!S.tables.some(t => same(t.id, id))) pick.delete(id); });
+    const bar = `<div class="box" style="grid-column:1/-1;margin:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <button class="btn btn-line btn-sm" type="button" data-tsel="all">Select all</button>
+      <button class="btn btn-line btn-sm" type="button" data-tsel="empty">Select empty tables</button>
+      <button class="btn btn-line btn-sm" type="button" data-tsel="none">Clear</button>
+      <button class="btn btn-sm" style="border:1px solid var(--bad);color:var(--bad)" type="button" data-tsel="del"${pick.size ? '' : ' disabled'}>Delete selected (${pick.size})</button></div>`;
+    $('#sbTables').innerHTML = top + bar + (list.length ? list.map(t => tableCard(t, gs)).join('')
       : '<div class="sb-empty">No tables for this view yet.<br>Add tables in the <b>Table names</b> tab.</div>');
   }
 
@@ -501,8 +510,37 @@
   });
 
   /* ---------- add / edit table dialog ---------- */
+  $('#sbTables').addEventListener('change', e => {
+    const id = e.target.dataset && e.target.dataset.tpick; if (!id) return;
+    e.target.checked ? pick.add(id) : pick.delete(id); renderTables();
+  });
+  $('#sbTables').addEventListener('click', async e => {
+    const b = e.target.closest('[data-tsel]'); if (!b) return;
+    const k = b.dataset.tsel;
+    if (k === 'all') S.tables.forEach(t => pick.add(String(t.id)));
+    else if (k === 'none') pick.clear();
+    else if (k === 'empty') S.tables.forEach(t => { if (!used(t.id)) pick.add(String(t.id)); });
+    else if (k === 'del') {
+      const ids = [...pick]; if (!ids.length) return;
+      const seated = ids.reduce((s, id) => s + used(id), 0);
+      if (!confirm('Delete ' + ids.length + ' table' + (ids.length > 1 ? 's' : '') + '?' + (seated ? '\n' + seated + ' seated people will become unseated.' : '') + '\nThis cannot be undone.')) return;
+      let n = 0;
+      for (const id of ids) {
+        try { await rpc('seating_delete_table', { p_event: evId(), p_id: id }); n++; pick.delete(id); guests().forEach(g => { if (g.table_id && same(g.table_id, id)) g.table_id = null; }); }
+        catch (err) { break; }
+      }
+      await fetchSeating(); note('Deleted ' + n + ' table' + (n === 1 ? '' : 's'));
+      return;
+    }
+    renderTables();
+  });
+
   let editing = null;
   function openDlg(t) {
+    if (!t) {
+      const tg = partySize(), have = seatsNow();
+      if (tg && have >= tg) return note('The tables already seat all ' + tg + ' guests. No more tables are needed.');
+    }
     editing = t || null;
     $('#sbDlgT').textContent = t ? 'Edit ' + tlabel(t) : 'Add tables';
     $('#sbCountW').hidden = !!t;
@@ -523,6 +561,15 @@
     const seats = Math.max(1, Math.min(60, +$('#sbSeats').value || 8));
     const sideV = S.settings.wedding ? $('#sbSide').value : '';
     const shape = $('#sbShape').value, name = $('#sbN').value.trim(), ev = evId();
+    const tg = partySize();
+    if (tg) {
+      const others = seatsNow() - (editing ? (+editing.seats || 0) : 0);
+      const cnt = editing ? 1 : Math.max(1, Math.min(100, +$('#sbCount').value || 1));
+      if (others + cnt * seats > tg) {
+        const room = Math.max(0, tg - others);
+        return note('That is too many seats: the party is ' + tg + ' and only ' + room + ' more seats are needed' + (!editing && seats ? ' (' + Math.floor(room / seats) + ' table' + (Math.floor(room / seats) === 1 ? '' : 's') + ' of ' + seats + ').' : '.'));
+      }
+    }
     try {
       if (editing) {
         await rpc('seating_save_table', { p_event: ev, p_id: editing.id, p_name: name, p_seats: seats, p_side: sideV, p_shape: shape });
