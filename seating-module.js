@@ -174,7 +174,7 @@
   $$('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
 
   /* ---------- state + helpers ---------- */
-  const S = { eventId: null, settings: { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, tables: [], ready: false, err: '', filter: 'unseated', q: '', cards: false };
+  const S = { eventId: null, settings: { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, tables: [], ready: false, err: '', filter: 'unseated', q: '', cards: true };
   const ICON = {
     round: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>',
     long: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="8" width="20" height="8" rx="2"/></svg>',
@@ -326,10 +326,14 @@
   function tableCard(t, gs) {
     const u = used(t.id), pct = Math.min(100, Math.round(u / t.seats * 100));
     const cls = u > t.seats ? 'bad' : u === t.seats ? 'full' : '';
-    const chips = gs.filter(g => g.table_id && same(g.table_id, t.id)).sort(byName).map(g => {
-      const mism = S.settings.wedding && t.side && g.side && g.side !== t.side;
-      return `<span class="sb-c ${g.side || ''} ${mism ? 'warn' : ''}" draggable="true" data-gid="${E(g.id)}" title="${mism ? 'Different side from this table' : ''}">${E(g.name)}${party(g) > 1 ? ` <em>\u00d7${party(g)}</em>` : ''}<button type="button" data-unseat aria-label="Unseat ${E(g.name)}">\u00d7</button></span>`;
-    }).join('');
+    const here = gs.filter(g => g.table_id && same(g.table_id, t.id)).sort(byName);
+    const passes = here.filter(g => g.source === 'batch' && String(g.name) === tlabel(t));
+    const others = here.filter(g => !passes.includes(g));
+    const chips = (passes.length ? `<span class="sb-c">${E(tlabel(t))} <em>\u00d7${passes.reduce((s, g) => s + party(g), 0)} gate passes</em></span>` : '') +
+      others.map(g => {
+        const mism = S.settings.wedding && t.side && g.side && g.side !== t.side;
+        return `<span class="sb-c ${g.side || ''} ${mism ? 'warn' : ''}" draggable="true" data-gid="${E(g.id)}" title="${mism ? 'Different side from this table' : ''}">${E(g.name)}${party(g) > 1 ? ` <em>\u00d7${party(g)}</em>` : ''}<button type="button" data-unseat aria-label="Unseat ${E(g.name)}">\u00d7</button></span>`;
+      }).join('');
     const badge = S.settings.wedding && t.side ? `<span class="sb-sd ${t.side}">${E(sideLabel(t.side))}</span>` : '';
     return `<div class="sb-t ${cls}" data-tid="${E(t.id)}">
       <div class="sb-th"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div><button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button></div>
