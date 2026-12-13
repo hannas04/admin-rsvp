@@ -161,6 +161,14 @@
   }
   const pillK = k => ({ new: '<span class="pill warn">New</span>', preparing: '<span class="pill">Preparing</span>', served: '<span class="pill ok">Kitchen served</span>', cancelled: '<span class="pill bad">Cancelled</span>' }[k] || '');
 
+  /* vendor links (come from the Food tab) */
+  const F = () => typeof window.foodReady === 'function' && window.foodReady();
+  const vendors = () => F() ? window.foodVendors() : [];
+  const vOfTable = id => (F() ? window.foodAssign()[id] : '') || '';
+  const vOfWaiter = w => (F() ? window.foodWaiterVendor()[w.id] : '') || '';
+  const vById = id => vendors().find(v => v.id === id) || null;
+  const vPill = id => { const v = vById(id); return v ? `<span class="pill" style="background:${E(v.color)};color:#fff">${E(v.name || 'Vendor')}</span>` : ''; };
+
   /* ---------- render ---------- */
   function typing() { const a = document.activeElement; return sec.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); }
   function render() {
@@ -207,17 +215,24 @@
       <button class="btn btn-line btn-sm" type="button" data-act="spread"${waiters.some(w => w.active) && tables.length ? '' : ' disabled'}>Share tables evenly</button></div></div>
       <p class="muted">Tick the tables each waiter serves (usually 1 to 3). A table has only one waiter, so ticking it for someone takes it from the previous waiter. Each waiter gets a private link and QR code to see only their own tables.</p></div>`;
     if (un.length && waiters.length) h += `<div class="wt-warn">${un.length} table${un.length > 1 ? 's have' : ' has'} no waiter: ${E(un.map(tlabel).join(', '))}</div>`;
-    h += waiters.map(w => `<div class="wt-card${w.active ? '' : ' off'}" data-id="${E(w.id)}">
+    const bad = waiters.filter(w => vOfWaiter(w) && arr(w.tables).some(id => vOfTable(id) && vOfTable(id) !== vOfWaiter(w)));
+    if (bad.length) h += `<div class="wt-warn">${E(bad.map(w => w.name).join(', '))}: serving tables that belong to another vendor. Untick those tables.</div>`;
+    h += waiters.map(w => {
+      const wv = vOfWaiter(w);
+      const shown = tables.filter(t => !wv || !vOfTable(t.id) || vOfTable(t.id) === wv || arr(w.tables).includes(t.id));
+      return `<div class="wt-card${w.active ? '' : ' off'}" data-id="${E(w.id)}">
       <div class="wt-row"><input class="in" data-f="name" maxlength="40" value="${E(w.name)}" aria-label="Waiter name">
         <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-f="active"${w.active ? ' checked' : ''}> Active</label>
+        ${vendors().length ? `<select class="in" data-f="wvendor" aria-label="Vendor" style="max-width:200px"><option value="">No vendor</option>${vendors().map(v => `<option value="${E(v.id)}"${wv === v.id ? ' selected' : ''}>${E(v.name || 'Vendor')}</option>`).join('')}</select>` : ''}
         <span class="muted">${arr(w.tables).length} table${arr(w.tables).length === 1 ? '' : 's'}</span></div>
       <div class="wt-act"><button class="btn btn-acc btn-sm" type="button" data-act="wqr" data-id="${E(w.id)}">Show QR</button>
         <button class="btn btn-line btn-sm" type="button" data-act="wcopy" data-id="${E(w.id)}">Copy link</button>
         <button class="btn btn-line btn-sm" type="button" data-act="wwa" data-id="${E(w.id)}">WhatsApp</button>
         <button class="btn btn-line btn-sm" type="button" data-act="wtoken" data-id="${E(w.id)}">New link</button>
         <button class="btn btn-line btn-sm" type="button" data-act="wdel" data-id="${E(w.id)}">Delete</button></div>
-      <div class="wt-chips">${tables.map(t => { const mine = arr(w.tables).includes(t.id), o = !mine && waiterOf(t.id);
-        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}" data-act="wtable" data-id="${E(w.id)}" data-t="${E(t.id)}" title="${o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`; }).join('') || '<span class="muted">No tables yet.</span>'}</div></div>`).join('');
+      <div class="wt-chips">${shown.map(t => { const mine = arr(w.tables).includes(t.id), o = !mine && waiterOf(t.id);
+        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}" data-act="wtable" data-id="${E(w.id)}" data-t="${E(t.id)}" title="${o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`; }).join('') || `<span class="muted">${wv ? 'This vendor has no tables yet. Assign them in Food \u2192 Vendors & tables.' : 'No tables yet.'}</span>`}</div></div>`;
+    }).join('');
     if (!waiters.length) h += '<div class="box wt-box muted">No waiters yet. Press <b>+ Add waiter</b>.</div>';
     $('#wtP-waiters').innerHTML = h;
   }
@@ -230,7 +245,7 @@
       ${card('Delivered', all.delivered, 'confirmed by waiters')}${card('Left to deliver', all.todo, 'ordered, not yet at the table', 1)}</div>`;
     if (un.length && waiters.length) h += `<div class="wt-warn">${un.length} table${un.length > 1 ? 's have' : ' has'} no waiter: ${E(un.map(tlabel).join(', '))}</div>`;
     const row = (name, tablesTxt, a, extra) => `<tr><td><b>${name}</b></td><td class="muted">${tablesTxt}</td><td>${a.ordered} / ${a.seats}</td><td>${a.nw}</td><td>${a.prep}</td><td>${a.served}</td><td>${a.delivered}</td><td><b>${a.todo}</b></td><td>${extra || ''}</td></tr>`;
-    const rows = waiters.map(w => row(E(w.name) + (w.active ? '' : ' <span class="pill bad">off</span>'), arr(w.tables).map(id => { const t = tables.find(x => x.id === id); return t ? E(tlabel(t)) : ''; }).filter(Boolean).join(', ') || '\u2014', agg(arr(w.tables)), `<button class="btn btn-line btn-sm" type="button" data-act="wfilter" data-id="${E(w.id)}">View</button>`));
+    const rows = waiters.map(w => row(E(w.name) + ' ' + vPill(vOfWaiter(w)) + (w.active ? '' : ' <span class="pill bad">off</span>'), arr(w.tables).map(id => { const t = tables.find(x => x.id === id); return t ? E(tlabel(t)) : ''; }).filter(Boolean).join(', ') || '\u2014', agg(arr(w.tables)), `<button class="btn btn-line btn-sm" type="button" data-act="wfilter" data-id="${E(w.id)}">View</button>`));
     if (un.length) rows.push(row('No waiter', E(un.map(tlabel).join(', ')), agg(un.map(t => t.id)), `<button class="btn btn-line btn-sm" type="button" data-act="wfilter" data-id="none">View</button>`));
     h += `<div class="box wt-box"><h3>Waiter by waiter</h3><div class="tw"><table style="min-width:760px"><thead><tr><th>Waiter</th><th>Tables</th><th>Ordered</th><th>New</th><th>Preparing</th><th>Kitchen served</th><th>Delivered</th><th>To deliver</th><th></th></tr></thead>
       <tbody>${rows.join('') || '<tr><td colspan="9" class="empty">Add waiters in the Waiters tab.</td></tr>'}</tbody></table></div></div>`;
@@ -331,6 +346,7 @@
     const t = e.target, f = t.dataset.f; if (!f) return;
     if (f === 'fW') { fW = t.value; return renderLive(); }
     if (f === 'fS') { fS = t.value; return renderLive(); }
+    if (f === 'wvendor') { const c = t.closest('[data-id]'); if (c && typeof window.foodSetWaiterVendor === 'function') { window.foodSetWaiterVendor(c.dataset.id, t.value); renderWaiters(); } return; }
     const card = t.closest('[data-id]'), w = card && waiters.find(x => x.id === card.dataset.id); if (!w) return;
     if (f === 'name') { const v = t.value.trim(); if (!v) { t.value = w.name; return; } run(() => saveW(w, { p_name: v }), 'Saved'); }
     if (f === 'active') run(() => saveW(w, { p_active: t.checked }), t.checked ? 'Waiter is active' : 'Waiter switched off');
@@ -369,10 +385,21 @@
     if (act === 'wdel' && w) { if (!confirm('Delete ' + w.name + '? Their tables will have no waiter.')) return; return run(() => rpc('food_waiter_delete', { p_event: eid(), p_id: w.id }), 'Waiter deleted'); }
     if (act === 'wfilter') { fW = id; fS = 'all'; return renderLive(); }
     if (act === 'spread') {
-      const act2 = waiters.filter(x => x.active);
-      if (!confirm('Share the ' + tables.length + ' tables evenly (in order) between ' + act2.length + ' active waiter(s)? This replaces the current choices.')) return;
-      const per = Math.ceil(tables.length / act2.length);
-      return run(async () => { for (let i = 0; i < act2.length; i++) await saveW(act2[i], { p_tables: tables.slice(i * per, (i + 1) * per).map(t => t.id), p_active: true }); }, 'Tables shared out');
+      const act2 = waiters.filter(x => x.active), plan = [];
+      if (vendors().length) {
+        vendors().forEach(v => {
+          const ws = act2.filter(x => vOfWaiter(x) === v.id), ts = tables.filter(t => vOfTable(t.id) === v.id);
+          if (!ws.length || !ts.length) return;
+          const per = Math.ceil(ts.length / ws.length);
+          ws.forEach((x, i) => plan.push([x, ts.slice(i * per, (i + 1) * per).map(t => t.id)]));
+        });
+        if (!plan.length) return say('Give each waiter a vendor first, and give each vendor some tables.');
+      } else {
+        const per = Math.ceil(tables.length / act2.length);
+        act2.forEach((x, i) => plan.push([x, tables.slice(i * per, (i + 1) * per).map(t => t.id)]));
+      }
+      if (!confirm('Share the tables between the waiters' + (vendors().length ? ', vendor by vendor' : '') + '? This replaces the current choices of ' + plan.length + ' waiter(s).')) return;
+      return run(async () => { for (const [x, ids] of plan) await saveW(x, { p_tables: ids, p_active: true }); }, 'Tables shared out');
     }
   });
 })();

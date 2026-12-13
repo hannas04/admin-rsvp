@@ -38,7 +38,7 @@
   const tlabel = t => t.name || 'Table ' + t.no;
 
   /* ---------- state ---------- */
-  const blank = () => ({ vendors: [], categories: [], items: [], welcome: '', extra: 0, showVendor: true, sides: {}, assign: {} });
+  const blank = () => ({ vendors: [], categories: [], items: [], welcome: '', extra: 0, showVendor: true, sides: {}, assign: {}, waiterVendor: {} });
   let cfg = blank(), open = false, tables = [], orders = [], loadedFor = null, sub = 'menu';
   let dirty = false, failed = false, saving = false, saveTimer = 0, seqLoad = 0, sqlMissing = false, firstLoad = true;
   let fV = 'all', fS = 'active', fQ = '';
@@ -52,7 +52,8 @@
       items: a(d.items).map(i => ({ id: String(i.id), cat: String(i.cat || ''), name: String(i.name || ''), desc: String(i.desc || ''), photo: String(i.photo || ''), active: i.active !== false })),
       welcome: String(d.welcome || ''), extra: Math.max(0, Math.min(20, +d.extra || 0)), showVendor: d.showVendor !== false,
       sides: d.sides && typeof d.sides === 'object' && !Array.isArray(d.sides) ? d.sides : {},
-      assign: d.assign && typeof d.assign === 'object' && !Array.isArray(d.assign) ? d.assign : {}
+      assign: d.assign && typeof d.assign === 'object' && !Array.isArray(d.assign) ? d.assign : {},
+      waiterVendor: d.waiterVendor && typeof d.waiterVendor === 'object' && !Array.isArray(d.waiterVendor) ? d.waiterVendor : {}
     };
   }
   const mapTables = list => a(list).map(x => ({ id: String(x.id), no: +x.no || 0, name: x.name || '', seats: +x.seats || 0, side: x.side || '' })).sort((p, q) => p.no - q.no);
@@ -74,6 +75,17 @@
   const capOf = id => { const t = tables.find(x => x.id === id); return t ? t.seats + cfg.extra : 0; };
   const usedOf = id => orders.filter(o => o.table_id === id && o.status !== 'cancelled').length;
   const countNew = () => orders.filter(o => o.status === 'new').length;
+
+  /* lets the Waiters tab read vendors and link waiters to them */
+  window.foodReady = () => loadedFor === eid() && !!eid();
+  window.foodVendors = () => cfg.vendors;
+  window.foodAssign = () => computeAssign();
+  window.foodWaiterVendor = () => cfg.waiterVendor || {};
+  window.foodSetWaiterVendor = (wid, vid) => {
+    cfg.waiterVendor = cfg.waiterVendor || {};
+    if (vid) cfg.waiterVendor[wid] = vid; else delete cfg.waiterVendor[wid];
+    touch();
+  };
 
   /* ---------- styles ---------- */
   const st = document.createElement('style');
