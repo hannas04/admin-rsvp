@@ -275,7 +275,8 @@
       const vt = tables.filter(t => vOfTable(t.id) === v.id), ws = waiters.filter(w => vOfWaiter(w) === v.id);
       h += `<div class="box wt-box" style="border-left:8px solid ${E(v.color)}">
         <div class="wt-hd"><h3>${E(v.name || 'Vendor')} <span class="muted">\u00b7 ${vt.length} table${vt.length === 1 ? '' : 's'} \u00b7 ${ws.length} waiter${ws.length === 1 ? '' : 's'}</span></h3>
-          <button class="btn btn-acc btn-sm" type="button" data-act="addwv" data-v="${E(v.id)}">+ Add waiter</button></div>
+          <div class="wt-act"><button class="btn btn-line btn-sm" type="button" data-act="vqr" data-v="${E(v.id)}"${ws.length ? '' : ' disabled'}>Download waiter QR codes (ZIP)</button>
+          <button class="btn btn-acc btn-sm" type="button" data-act="addwv" data-v="${E(v.id)}">+ Add waiter</button></div></div>
         ${vt.length ? `<div class="wt-chips" style="margin:0 0 12px">${vt.map(t => { const w = waiterOf(t.id);
           return w ? `<span class="pill ok">${E(tlabel(t))} \u00b7 ${E(w.name)}</span>` : `<span class="pill bad">${E(tlabel(t))} \u00b7 NO WAITER</span>`; }).join('')}</div>`
           : '<div class="wt-warn">This vendor has no tables yet. Assign them in Food \u2192 Vendors &amp; tables.</div>'}
@@ -385,6 +386,53 @@
   }
   async function copy(t) { try { await navigator.clipboard.writeText(t); say('Link copied'); } catch (e) { window.prompt('Copy this link:', t); } }
 
+  /* ---------- waiter QR pictures, per vendor ---------- */
+  const ZIPS = ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'];
+  async function loadZip() {
+    if (window.JSZip) return;
+    for (const u of ZIPS) {
+      try { await new Promise((ok, no) => { const s = document.createElement('script'); const t = setTimeout(() => { s.remove(); no(); }, 15000); s.src = u; s.onload = () => { clearTimeout(t); ok(); }; s.onerror = () => { clearTimeout(t); s.remove(); no(); }; document.head.appendChild(s); }); if (window.JSZip) return; } catch (e) { /* next */ }
+    }
+    throw new Error('Could not load the ZIP tool. Check your internet or ad-blocker and try again.');
+  }
+  function waiterPng(w, vname) {
+    const W = 800, H = 1150, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    x.imageSmoothingEnabled = false; x.drawImage(qrCanvas(waiterLink(w), 640), 80, 20, 640, 640);
+    x.fillStyle = '#2a1620'; let fs = 80;
+    do { x.font = '700 ' + fs + 'px Georgia, serif'; fs -= 3; } while (x.measureText(w.name).width > W - 60 && fs > 30);
+    x.fillText(w.name, W / 2, 740);
+    if (vname) { x.font = '600 36px Arial, sans-serif'; x.fillStyle = '#8f1f4c'; x.fillText(vname, W / 2, 790); }
+    const names = arr(w.tables).map(id => { const t = tables.find(y => y.id === id); return t ? tlabel(t) : ''; }).filter(Boolean);
+    x.fillStyle = '#000'; x.font = '700 30px Arial, sans-serif'; x.fillText(names.length ? 'Your tables' : 'No tables yet', W / 2, 850);
+    const lines = [];
+    let size = 40;
+    for (const trySize of [40, 32, 26]) {
+      x.font = '600 ' + trySize + 'px Arial, sans-serif'; lines.length = 0; let cur = '';
+      names.forEach(n => { const t = cur ? cur + '   b7  ' + n : n; if (x.measureText(t).width > W - 80 && cur) { lines.push(cur); cur = n; } else cur = t; });
+      if (cur) lines.push(cur);
+      if (lines.length <= 8) { size = trySize; break; }
+    }
+    x.font = '600 ' + size + 'px Arial, sans-serif'; x.fillStyle = '#2a1620';
+    lines.slice(0, 8).forEach((ln, i) => x.fillText(ln, W / 2, 905 + i * (size + 14)));
+    return c;
+  }
+  async function waiterZip(v) {
+    const list = waiters.filter(w => w.active && vOfWaiter(w) === v.id);
+    if (!list.length) return say('This vendor has no active waiters yet.');
+    msg('Making waiter QR codes...');
+    await loadZip();
+    const zip = new JSZip();
+    for (const w of list) {
+      const c = waiterPng(w, v.name || '');
+      const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Picture failed')), 'image/png'));
+      zip.file((v.name || 'vendor').replace(/[^a-z0-9]+/gi, '-') + '-' + w.name.replace(/[^a-z0-9]+/gi, '-') + '.png', blob);
+      c.width = c.height = 0;
+    }
+    saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), 'waiter-qr-' + (v.name || 'vendor').replace(/[^a-z0-9]+/gi, '-') + '.zip');
+    msg(''); say('Downloaded ' + list.length + ' waiter QR code' + (list.length === 1 ? '' : 's'));
+  }
+
   /* ---------- actions ---------- */
   async function run(fn, done) {
     if (busy) return; busy = true;
@@ -429,6 +477,12 @@
     if (act === 'release' && s) { if (!confirm('Let ' + seatLabel(s) + ' order again? Cancel the old order in the Food tab first if the kitchen has not started.')) return; return run(() => rpc('food_seat_release', { p_event: eid(), p_id: s.id }), 'This seat can order again'); }
     if (act === 'delseat' && s) return run(() => rpc('food_seat_delete', { p_event: eid(), p_id: s.id }), 'Spare seat deleted');
 
+    if (act === 'vqr') {
+      const v = vById(b.dataset.v); if (!v || busy) return;
+      busy = true;
+      try { await waiterZip(v); } catch (err) { msg(err.message); say(err.message); } finally { busy = false; }
+      return;
+    }
     if (act === 'addw') { const n = prompt('Waiter name:'); if (!n || !n.trim()) return; return run(() => rpc('food_waiter_save', { p_event: eid(), p_id: null, p_name: n.trim(), p_tables: [], p_active: true }), 'Waiter added'); }
     if (act === 'addwv') {
       const v = vById(b.dataset.v); if (!v) return;

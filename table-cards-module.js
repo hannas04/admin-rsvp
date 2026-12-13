@@ -40,16 +40,8 @@
   sec.innerHTML = `<div class="bar"><div><h2>Table cards</h2><span class="muted" id="tcEv"></span></div>
     <button class="btn btn-line btn-sm" id="tcRef" type="button">Refresh</button></div>
     <p class="muted" id="tcMsg" role="status" style="margin-bottom:12px;font-weight:600"></p>
-    <div class="box"><p class="muted">One QR card per table. Each QR points to its own table, with the table name beneath it. Tables come from the Table names and Seating tabs.</p>
-      <div style="display:flex;flex-wrap:wrap;gap:12px;margin:12px 0;align-items:flex-end">
-        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="tcSeats" checked> Show number of seats</label>
-        <label class="muted">Cards per page (print sheet)<select class="in" id="tcPer" style="width:auto"><option value="2">2 (large)</option><option value="4" selected>4</option><option value="6">6 (small)</option></select></label></div>
-      <div style="display:flex;flex-wrap:wrap;gap:10px">
-        <label class="muted">QR opens<select class="in" id="tcMode" style="width:auto"><option value="find">Seat finder link (table + seat)</option><option value="food">Food seat code (from Waiters tab)</option></select></label>
-        <button class="btn btn-acc" id="tcSeatPdf" type="button">Download ALL SEATS as ZIP (1 picture per seat)</button>
-        <button class="btn btn-acc" id="tcPdf" type="button">Download ALL as PDF (1 table per page)</button>
-        <button class="btn btn-line" id="tcPrint" type="button">Print sheet (several per page)</button>
-        <button class="btn btn-line" id="tcZip" type="button">Designer ZIP (one PNG per table)</button></div></div>
+    <div class="box"><p class="muted">One gate pass for every seat. Each pass admits 1 person, shows the table name at the gate, and has the table name and code printed under the QR. Tables come from the Table names tab.</p>
+      <div style="margin-top:12px"><button class="btn btn-acc" id="tcGate" type="button">Create gate passes for ALL tables + download ZIP</button></div></div>
     <div class="box" style="margin-top:14px"><h3>Tables</h3><div id="tcList" class="muted">Loading...</div></div>`;
   main.appendChild(sec);
 
@@ -63,10 +55,9 @@
   const msg = t => { $('#tcMsg').textContent = t || ''; };
 
   function paint() {
-    $('#tcList').innerHTML = tables.length ? '<div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th><th></th></tr></thead><tbody>' +
-      tables.map(t => `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${E(t.seats)}</td>
-        <td><button class="btn btn-line btn-sm" type="button" data-one="${E(t.id)}">PDF</button> <button class="btn btn-line btn-sm" type="button" data-png="${E(t.id)}">PNG</button></td></tr>`).join('') +
-      '</tbody></table></div>' : 'No tables yet. Add them in the Table names tab.';
+    const seats = tables.reduce((s, t) => s + (+t.seats || 0), 0);
+    $('#tcList').innerHTML = tables.length ? '<p style="margin-bottom:10px;font-weight:600">' + tables.length + ' tables \u00b7 ' + seats + ' passes will be made</p><div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th></tr></thead><tbody>' +
+      tables.map(t => `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${t.seats}</td></tr>`).join('') + '</tbody></table></div>' : 'No tables yet. Add them in the Table names tab.';
   }
   async function load(quiet) {
     const ev = evo();
@@ -298,10 +289,9 @@
   };
 
   /* ---- GATE PASSES for every table: 1 card per seat, named after the table, seated at it ---- */
-  const gb = document.createElement('button');
+  const gb = document.getElementById('tcGate') || document.createElement('button');
   gb.className = 'btn btn-acc'; gb.type = 'button'; gb.id = 'tcGate';
   gb.textContent = 'Create gate passes for ALL tables + download ZIP';
-  $('#tcZip').after(gb);
   const slugOf = t => ('T' + t.no + '-' + String(t.name || 'TABLE').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 20).replace(/-+$/, '');
   async function batchRows(ev, cols) {
     const all = [];
@@ -372,4 +362,16 @@
     } catch (e) { msg('Failed: ' + (e.message || e)); }
     finally { busy = false; $$('#v-tcards button').forEach(b => { b.disabled = false; }); }
   };
+
+  /* gate: a link-style QR is not a pass, say so clearly */
+  if (typeof window.verify === 'function' && typeof window.showRes === 'function') {
+    const baseVerify = window.verify;
+    window.verify = function (raw) {
+      if (/HTTPS?:\/\/|FIND-SEATS|\?E=/i.test(String(raw || ''))) {
+        window.showRes('invalid', 'Not a gate pass', 'This is a link, not a gate pass. Use a gate pass card.');
+        return;
+      }
+      return baseVerify.apply(this, arguments);
+    };
+  }
 })();
