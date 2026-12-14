@@ -11,20 +11,20 @@
   const box = document.createElement('div');
   box.className = 'box'; box.style.marginBottom = '22px';
   cards ? cards.after(box) : ov.appendChild(box);
-  let sheetPeople = 0, sheetNames = new Set(), seatsTotal = 0, tablesList = [], busy = false;
+  let sheetList = [], seatsTotal = 0, tablesList = [], loaded = false, busy = false;
 
   async function pull() {
     const ev = evo(); if (!ev || busy || (typeof OFFLINE !== 'undefined' && OFFLINE)) return;
     busy = true;
     try {
       const s = await sb.rpc('seating_load', { p_event: ev.id });
-      if (!s.error && s.data) { tablesList = s.data.tables || []; seatsTotal = tablesList.reduce((a, t) => a + (+t.seats || 0), 0); }
-      sheetPeople = 0; sheetNames = new Set();
+      if (!s.error && s.data) { tablesList = s.data.tables || []; seatsTotal = tablesList.reduce((a, t) => a + (+t.seats || 0), 0); loaded = true; }
+      sheetList = [];
       if (ls('hall-sheet-on-v1-' + ev.id) === 'yes') {
         const r = await sb.rpc('sheet_admin_get', { p_event: ev.id });
         if (!r.error && r.data) {
           const doc = window.HALL ? HALL.sheetNorm(r.data.doc) : (r.data.doc || { guests: [] });
-          (doc.guests || []).forEach(g => { if (g.name && g.name.trim()) { sheetNames.add(low(g.name)); sheetPeople += 1 + (+g.plus || 0); } });
+          (doc.guests || []).forEach(g => { if (g.name && g.name.trim()) sheetList.push({ name: low(g.name), n: 1 + (+g.plus || 0) }); });
         }
       }
     } catch (e) { /* keep the last numbers */ }
@@ -37,9 +37,12 @@
     const rsvp = all.filter(r => r.source !== 'batch'), pass = all.filter(r => r.source === 'batch' && !RULE.isFormPass(r));
     const pr = rsvp.reduce((s, g) => s + party(g), 0), pc = pass.reduce((s, g) => s + party(g), 0);
     const rn = new Set(rsvp.map(g => low(g.name)));
-    let pl = 0;
-    if (ls('hall-sheet-on-v1-' + ev.id) === 'yes') pl = sheetPeople - [...sheetNames].filter(n => rn.has(n)).length;
-    pl = Math.max(0, pl);
+    const pl = ls('hall-sheet-on-v1-' + ev.id) === 'yes' ? sheetList.filter(g => !rn.has(g.name)).reduce((s, g) => s + g.n, 0) : 0;
+    const ids = new Set(tablesList.map(t => String(t.id)));
+    const loose = loaded ? pass.filter(g => !ids.has(String(g.table_id))) : [];
+    const looseN = loose.reduce((s, g) => s + party(g), 0), batches = {};
+    loose.forEach(g => { const k = g.batch_label || 'no batch'; batches[k] = (batches[k] || 0) + party(g); });
+    const batchText = Object.entries(batches).map(([k, n]) => k + ': ' + n).join(', ').replace(/[&<>]/g, '');
     const total = pr + pc + pl, target = RULE.total(), per = RULE.per(), need = RULE.needed();
     const odd = per ? tablesList.filter(t => +t.seats !== per) : [];
     const left = target ? target - total : null;
@@ -57,7 +60,8 @@
       ${odd.length ? '<p style="margin-bottom:12px"><span style="color:var(--warn);font-weight:600">' + odd.length + ' table' + (odd.length > 1 ? 's do' : ' does') + ' not have ' + per + ' seats.</span> <button class="btn btn-line btn-sm" type="button" id="otFix">Make every table ' + per + ' seats</button></p>' : ''}
       <div class="tw"><table style="min-width:0"><thead><tr><th>Source</th><th>Guests</th><th>Detail</th></tr></thead><tbody>
         ${row('RSVP guests', pr, rsvp.length + ' passes (with plus-ones)')}
-        ${row('Table gate passes', pc, pass.length + ' cards')}
+        ${row('Table gate passes (at a table)', pc - looseN, (pass.length - loose.length) + ' cards')}
+        ${looseN ? row('Passes with no table', looseN, batchText) : ''}
         ${row('Celebrant\'s guest list', pl, ls('hall-sheet-on-v1-' + ev.id) === 'yes' ? 'typed by the celebrant' : 'switched off')}
         <tr><td><b>Total</b></td><td><b>${total}</b></td><td class="muted">${target ? Math.round(total / target * 100) + '% of ' + target : ''}</td></tr></tbody></table></div>
       <p class="muted" style="margin-top:8px">Declined guests are not counted. A name on both the RSVP list and the celebrant's list is counted once.</p>`;
@@ -83,6 +87,6 @@
     const base = window.render;
     window.render = function () { base.apply(this, arguments); if (!/INPUT/.test((document.activeElement || {}).tagName || '')) paint(); };
   }
-  const sel = document.getElementById('evSel'); if (sel) sel.addEventListener('change', () => { sheetPeople = 0; sheetNames = new Set(); setTimeout(pull, 400); });
+  const sel = document.getElementById('evSel'); if (sel) sel.addEventListener('change', () => { sheetList = []; tablesList = []; seatsTotal = 0; loaded = false; setTimeout(pull, 400); });
   setTimeout(pull, 2000); setInterval(() => { if (!document.hidden) pull(); }, 30000);
 })();
