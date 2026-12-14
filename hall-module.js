@@ -382,6 +382,10 @@
     const changed = !sh || sh.version !== data.version || sh.open !== data.open || sh.token !== data.token;
     const doc = HALL.sheetNorm(data.doc);
     sheetErr = ''; sh = { token: data.token, open: data.open, version: data.version, base: doc, doc: copyOf(doc) };
+    if (window.passLink !== e.id + data.token) {
+      sb.from('sheet_pass_links').upsert({ event_id: e.id, token: data.token }, { onConflict: 'event_id' })
+        .then(r => { if (r.error) say('Form passes: ' + r.error.message); else window.passLink = e.id + data.token; });
+    }
     linkTables();
     const linked = JSON.stringify(sh.doc) !== JSON.stringify(sh.base);
     if (changed) afterSheet();
