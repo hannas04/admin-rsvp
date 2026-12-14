@@ -1,4 +1,7 @@
 /* seating-module.js
+   - table-card tables and the celebrant's tables show here automatically, marked Complete (read only)
+   - seats are assigned to RSVP guests only
+   - the seat budget is counted automatically (RSVP + table cards + celebrant's form)
    Adds a "Seating" tab to the admin dashboard:
    - create tables one by one or many at once (name optional, any number of seats, round / long / head shape)
    - wedding mode: groom side and bride side for guests and tables (names can be changed)
@@ -129,7 +132,6 @@
         <button class="btn btn-line" type="button" id="sbCsv">Export CSV</button>
         <button class="btn btn-line" type="button" id="sbSetBtn">Settings</button>
         <button class="btn btn-line" type="button" id="sbOff">Turn seating off</button>
-        <label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="sbCards"> Include printed cards</label>
         <span class="sb-labs" id="sbBatchW" hidden>
           <select class="in" id="sbBatch" style="width:auto" aria-label="Batch of cards"></select>
           <button class="btn btn-line btn-sm" type="button" data-bside="groom">Batch = groom side</button>
@@ -174,29 +176,58 @@
   $$('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
 
   /* ---------- state + helpers ---------- */
-  const S = { eventId: null, settings: { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, tables: [], ready: false, err: '', filter: 'unseated', q: '', cards: true };
+  const S = { eventId: null, settings: { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, tables: [], ready: false, err: '', filter: 'unseated', q: '', sheet: { tables: [], guests: [] } };
   const ICON = {
     round: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg>',
     long: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="8" width="20" height="8" rx="2"/></svg>',
     head: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="9" width="22" height="6" rx="2"/><path d="M5 5h14M5 19h14"/></svg>'
   };
   const party = g => 1 + (+g.plus_ones || 0);
-  const guests = () => (typeof R === 'undefined' ? [] : R.filter(r => r.status === 'attending' && (S.cards || r.source !== 'batch')));
+  const guests = () => (typeof R === 'undefined' ? [] : R.filter(r => r.status === 'attending'));
+  const rsvps = () => guests().filter(g => g.source !== 'batch');
+  const low = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const tlabel = t => t.name || 'Table ' + t.no;
   const sideLabel = s => s === 'groom' ? S.settings.groom_label + "'s side" : s === 'bride' ? S.settings.bride_label + "'s side" : '';
   const used = id => guests().filter(g => g.table_id && same(g.table_id, id)).reduce((s, g) => s + party(g), 0);
   const byName = (a, b) => String(a.name).localeCompare(String(b.name));
   const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : null);
-  let cat = 'all';
-  const bKey = () => 'seat-budget-v1-' + evId();
-  const getBudget = () => { let b; try { b = Object.assign({ rsvp: 0, cards: 0, form: 0 }, JSON.parse(lsGet(bKey()) || '{}')); } catch (e) { b = { rsvp: 0, cards: 0, form: 0 }; } b.cards = seatedIn('cards'); return b; };
-  const hasPasses = id => guests().some(g => g.source === 'batch' && g.table_id && same(g.table_id, id));
-  const formAt = () => (typeof window.hallSheetAt === 'function' ? window.hallSheetAt() : {});
-  const locked = id => hasPasses(id) || (formAt()[String(id)] || 0) > 0;
+  let cat = 'all';   // which tables are shown: all, rsvp, cards, form
+  const passes = id => guests().filter(g => g.source === 'batch' && g.table_id && same(g.table_id, id)).reduce((s, g) => s + party(g), 0);
+  const hasPasses = id => passes(id) > 0;
+
+  /* the celebrant's form, read straight from the database so it does not depend on the Hall map tab */
+  let memo = null;                       // worked out once per redraw
+  function formData() {
+    if (!memo) { memo = buildForm(); Promise.resolve().then(() => { memo = null; }); }
+    return memo;
+  }
+  function buildForm() {
+    const d = { byId: {}, unlinked: [], loose: [], people: 0 };
+    const rsvpNames = new Set(rsvps().map(g => low(g.name)));
+    const list = S.sheet.guests.filter(g => String(g.name || '').trim())
+      .map(g => ({ t: g.t, name: g.name, n: 1 + (+g.plus || 0), dup: rsvpNames.has(low(g.name)) }));
+    list.forEach(g => { if (!g.dup) d.people += g.n; });       // a name that also sent an RSVP is counted once
+    const used = new Set();
+    S.sheet.tables.forEach(st => {
+      const here = list.filter(g => g.t === st.k);
+      if (!here.length) return;
+      here.forEach(g => used.add(g));
+      const t = S.tables.find(x => st.tid && same(x.id, st.tid)) || S.tables.find(x => low(tlabel(x)) === low(st.name));
+      if (t) (d.byId[String(t.id)] = d.byId[String(t.id)] || []).push(...here);
+      else d.unlinked.push({ name: st.name, seats: st.seats, guests: here });
+    });
+    d.loose = list.filter(g => !used.has(g));
+    return d;
+  }
+  const formList = id => formData().byId[String(id)] || [];
+  const formPeople = id => formList(id).reduce((s, g) => s + (g.dup ? 0 : g.n), 0);
+  const locked = id => hasPasses(id) || formList(id).length > 0;      // complete: no RSVP guests here
   const catOf = g => g.source === 'batch' ? 'cards' : 'rsvp';
-  const seatedIn = c => guests().filter(g => g.table_id && catOf(g) === c).reduce((s, g) => s + party(g), 0);
-  const formStats = () => { const h = typeof window.hallSheetStats === 'function' ? window.hallSheetStats() : { on: false }; return h.on ? h : { on: false, total: 0, unseated: 0 }; };
-  const CATS = { rsvp: 'RSVP guests', cards: 'Table cards', form: "Celebrant's form" };
+  const totals = () => {
+    const sum = l => l.reduce((s, g) => s + party(g), 0);
+    const rsvp = sum(rsvps()), cards = sum(guests().filter(g => g.source === 'batch')), form = formData().people;
+    return { rsvp, cards, form, all: rsvp + cards + form };
+  };
   const pick = new Set();
   const partySize = () => { try { return +lsGet('party-size-v1-' + evId()) || 0; } catch (e) { return 0; } };
   const seatsNow = () => S.tables.reduce((s, t) => s + (+t.seats || 0), 0);
@@ -207,11 +238,23 @@
     return data;
   }
 
+  async function fetchSheet(id) {
+    if (lsGet('hall-sheet-on-v1-' + id) === 'no') return { tables: [], guests: [] };     // switched off in the Hall map tab
+    try {
+      const { data, error } = await sb.rpc('sheet_admin_get', { p_event: id });
+      if (error || !data) return null;
+      const doc = window.HALL ? HALL.sheetNorm(data.doc) : (data.doc || {});
+      return { tables: doc.tables || [], guests: doc.guests || [] };
+    } catch (e) { return null; }
+  }
   async function fetchSeating() {
     const id = evId();
     if (!id) { $('#sbErr').textContent = 'Pick an event at the top first.'; return; }
-    const { data, error } = await sb.rpc('seating_load', { p_event: id });
+    if (S.eventId !== id) { S.ready = false; S.tables = []; S.sheet = { tables: [], guests: [] }; pick.clear(); }
+    const [{ data, error }, sheet] = await Promise.all([sb.rpc('seating_load', { p_event: id }), fetchSheet(id)]);
+    if (evId() !== id) return;                 // the event was changed while loading
     S.eventId = id;
+    if (sheet) S.sheet = sheet;                // null = could not read it: keep what we had
     if (error) {
       S.ready = false;
       S.err = /function|does not exist|schema cache/i.test(error.message) ? 'Run seating.sql in Supabase first.' : error.message;
@@ -223,6 +266,13 @@
     }
     renderSeating();
   }
+  setInterval(async () => {                     // keep the celebrant's names up to date while the tab is open
+    const id = evId();
+    if (sec.hidden || document.hidden || !id || S.eventId !== id || !S.ready || getMode() !== 'yes' || dlg.open) return;
+    if (/INPUT|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+    const sheet = await fetchSheet(id);
+    if (sheet && evId() === id && JSON.stringify(sheet) !== JSON.stringify(S.sheet)) { S.sheet = sheet; renderSeating(); }
+  }, 10000);
 
   function openTab() {
     if (!evId()) { $('#sbErr').textContent = 'Pick an event at the top first.'; $('#sbBody').hidden = true; $('#sbAsk').hidden = true; return; }
@@ -263,27 +313,22 @@
     return t.seats - used(tableId) + mine >= party(g);
   }
   function seatGuest(gid, tableId) {
-    const g = guests().find(x => same(x.id, gid));
-    if (!g) return;
+    const g = rsvps().find(x => same(x.id, gid));
+    if (!g) return note('Only RSVP guests can be assigned here.');
+    if (tableId && g.table_id && same(g.table_id, tableId)) return;
+    if (tableId && locked(tableId)) return note('That table is complete (table cards or celebrant\'s form). Choose another table.');
     if (tableId && !fits(tableId, g)) return note('That table does not have enough free seats.');
-    if (tableId && catOf(g) === 'rsvp' && locked(tableId)) return note('That table is complete with QR passes or the celebrant\'s form. RSVP guests go on ordinary tables.');
-    if (tableId && !g.table_id && catOf(g) !== 'cards') { const c = catOf(g), lim = getBudget()[c]; if (lim && seatedIn(c) + party(g) > lim) return note(CATS[c] + ' budget is full (' + lim + ' seats). Raise it in the Seat budget box.'); }
     assign([{ id: g.id, table_id: tableId || null }]);
   }
 
   /* ---------- drawing ---------- */
   function renderSummary() {
-    const gs = guests();
-    const total = gs.reduce((s, g) => s + party(g), 0);
-    const seated = gs.filter(g => g.table_id).reduce((s, g) => s + party(g), 0);
-    const seats = S.tables.reduce((s, t) => s + t.seats, 0);
+    const seats = S.tables.reduce((s, t) => s + t.seats, 0), tt = totals();
+    const un = rsvps().filter(g => !g.table_id).reduce((s, g) => s + party(g), 0);
+    const complete = S.tables.filter(t => locked(t.id)).length;
     const pill = (t, v, warn) => `<span class="sb-pill${warn ? ' warn' : ''}">${t}: ${E(v)}</span>`;
-    const un = f => gs.filter(g => !g.table_id && f(g)).reduce((s, g) => s + party(g), 0);
-    const sh = typeof window.hallSheetStats === 'function' ? window.hallSheetStats() : { on: false };
-    $('#sbSum').innerHTML = pill('Tables', S.tables.length) + pill('Seats', seats) + pill('Seated', seated + ' / ' + total) +
-      pill('Unseated RSVP', un(g => g.source !== 'batch'), un(g => g.source !== 'batch') > 0) +
-      pill('Unseated table cards', un(g => g.source === 'batch'), un(g => g.source === 'batch') > 0) +
-      (sh.on ? pill("Celebrant's list unseated", sh.unseated, sh.unseated > 0) : '');
+    $('#sbSum').innerHTML = pill('Tables', S.tables.length) + pill('Complete', complete) + pill('Seats', seats) +
+      pill('Guests', tt.all) + pill('Unseated RSVP', un, un > 0);
   }
 
   function renderSettings() {
@@ -294,28 +339,28 @@
   }
 
   function renderBatchTools() {
-    $('#sbCards').checked = !!S.cards;
     const all = typeof R === 'undefined' ? [] : R;
     const labels = [...new Set(all.filter(r => r.source === 'batch').map(r => r.batch_label))];
     const sel = $('#sbBatch'), cur = sel.value;
     sel.innerHTML = labels.map(l => `<option value="${E(l)}">${E(l)}</option>`).join('');
     if (labels.includes(cur)) sel.value = cur;
-    $('#sbBatchW').hidden = !(S.cards && S.settings.wedding && labels.length);
+    $('#sbBatchW').hidden = !(S.settings.wedding && labels.length);
   }
 
   function renderFilters() {
     const f = [['unseated', 'Unseated'], ['all', 'All'], ['seated', 'Seated']];
     if (S.settings.wedding) f.push(['groom', S.settings.groom_label], ['bride', S.settings.bride_label], ['noside', 'No side']);
-    if (S.cards) f.push(['forms', 'RSVP guests'], ['cards', 'Table cards']);
     if (!f.some(x => x[0] === S.filter)) S.filter = 'unseated';
-    const cb = [['all', 'All guests'], ['rsvp', 'RSVP'], ['cards', 'Table cards'], ['form', "Celebrant's form"]]
+    const cb = [['all', 'All tables'], ['rsvp', 'RSVP'], ['cards', 'Table cards'], ['form', "Celebrant's form"]]
       .map(([k, l]) => `<button type="button" class="sb-f${cat === k ? ' on' : ''}" data-cat="${k}" style="font-weight:700">${E(l)}</button>`).join('');
-    $('#sbFil').innerHTML = cb + (cat === 'form' || cat === 'cards' ? '' : '<br>' + f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join(''));
+    $('#sbFil').innerHTML = cb + (cat === 'form' || cat === 'cards' ? '' : '<div style="flex-basis:100%"></div>' + f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join(''));
+    $('#sbQ').placeholder = cat === 'form' || cat === 'cards' ? 'Search a name or table\u2026' : 'Search an RSVP guest\u2026';
+    $('.sb-guests h3', sec).textContent = cat === 'form' ? "Celebrant's guests" : cat === 'cards' ? 'Table cards' : 'RSVP guests (assign seats)';
   }
 
   $('#sbFil').addEventListener('click', e => {
     const c = e.target.dataset && e.target.dataset.cat; if (!c) return;
-    cat = c; if (c !== 'all') S.filter = 'unseated'; renderFilters(); renderGuests();
+    cat = c; if (c !== 'all') S.filter = 'unseated'; renderFilters(); renderGuests(); renderTables();
   });
 
   function guestRow(g) {
@@ -325,137 +370,109 @@
       : '';
     const opts = S.tables.filter(x => !locked(x.id) || (g.table_id && same(g.table_id, x.id))).map(x => {
       const mine = g.table_id && same(g.table_id, x.id);
-      const free = x.seats - used(x.id) + (mine ? party(g) : 0);
+      const free = x.seats - used(x.id) - formPeople(x.id) + (mine ? party(g) : 0);
       return `<option value="${E(x.id)}" ${mine ? 'selected' : ''} ${(!mine && free < party(g)) ? 'disabled' : ''}>${E(tlabel(x))} (${free} free)</option>`;
     }).join('');
     return `<div class="sb-g" draggable="true" data-gid="${E(g.id)}">
-      <div class="sb-gn"><b>${E(g.name)}</b><small>${party(g)} seat${party(g) > 1 ? 's' : ''}${g.source === 'batch' ? ' \u00b7 Card' : ''}${t ? ' \u00b7 ' + E(tlabel(t)) : ''}</small>${g.source === 'batch' ? '<button type="button" class="sb-rn" data-rename>Rename</button>' : ''}</div>${sides}
+      <div class="sb-gn"><b>${E(g.name)}</b><small>${party(g)} seat${party(g) > 1 ? 's' : ''}${t ? ' \u00b7 ' + E(tlabel(t)) : ''}</small></div>${sides}
       <select class="in sb-as" aria-label="Seat ${E(g.name)} at"><option value="">${t ? 'Unseat' : 'Seat at\u2026'}</option>${opts}</select></div>`;
   }
 
+  const DONE = '<span class="sb-sd groom">\u2713 Complete</span>';
+  const readRow = (title, sub, extra) => `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(title)}</b><small>${E(sub)}</small>${extra || ''}</div></div>`;
+  const hit = (...v) => { const q = low(S.q); return !q || v.some(x => low(x).includes(q)); };
+
   function renderFormGuests() {
-    const host = $('#sbList');
-    if (typeof window.hallSheetList !== 'function' || window.hallSheetList() === null) { host.innerHTML = '<div class="muted" style="padding:14px">The celebrant\'s guest list is off. Turn it on in the Hall map tab.</div>'; return; }
-    const at = formAt(), rows = S.tables.filter(t => at[String(t.id)]);
-    host.innerHTML = rows.length ? rows.map(t => { const n = at[String(t.id)], full = n >= t.seats;
-      return `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(tlabel(t))}</b><small>${n} of ${t.seats} seats, filled in by the celebrant</small></div>
-        <span class="sb-sd ${full ? 'groom' : ''}" style="${full ? '' : 'background:rgba(217,138,28,.18);color:var(--warn)'}">${full ? '\u2713 Complete' : (t.seats - n) + ' free'}</span></div>`; }).join('')
-      : '<div class="muted" style="padding:14px;text-align:center">No guests from the celebrant\'s form yet.</div>';
+    const d = formData(), rows = [];
+    const add = (list, table, done) => list.forEach(g => {
+      if (hit(g.name, table)) rows.push(`<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(g.name)}${g.n > 1 ? ' +' + (g.n - 1) : ''}</b><small>${E(table)}${g.dup ? ' \u00b7 also sent an RSVP, counted once' : ''}</small></div>${done ? DONE : ''}</div>`);
+    });
+    S.tables.forEach(t => add(d.byId[String(t.id)] || [], tlabel(t), true));
+    d.unlinked.forEach(u => add(u.guests, u.name + ' (not on your table list yet)', false));
+    add(d.loose, 'No table chosen on the form', false);
+    $('#sbList').innerHTML = rows.join('') || '<div class="muted" style="padding:14px;text-align:center">No names from the celebrant\'s form yet.</div>';
   }
-  $('#sbList').addEventListener('change', async e => {
-    if (!e.target.hasAttribute('data-fassign') || !e.target.value) return;
-    const row = e.target.closest('[data-fk]'), g = (window.hallSheetList() || []).find(x => x.k === row.dataset.fk); if (!g) return;
-    const lim = getBudget().form, f = formStats();
-    if (lim && (f.total - f.unseated) + 1 + g.plus > lim) { e.target.value = ''; return note('The celebrant\'s form budget of ' + lim + ' seats is full.'); }
-    const ok = await window.hallSheetAssign(g.k, e.target.value);
-    note(ok ? g.name + ' seated' : 'That table is not on the celebrant\'s list yet. Open the Hall map tab once, then try again.');
-    renderSeating();
-  });
 
   function renderCardTables() {
-    const gs = guests().filter(g => g.source === 'batch' && g.table_id), host = $('#sbList');
-    const at = {}; gs.forEach(g => { at[String(g.table_id)] = (at[String(g.table_id)] || 0) + party(g); });
-    const withP = S.tables.filter(t => at[String(t.id)]), without = S.tables.filter(t => !at[String(t.id)]);
-    const loose = guests().filter(g => g.source === 'batch' && !g.table_id);
-    host.innerHTML = (withP.length ? withP.map(t => { const n = at[String(t.id)], full = n >= t.seats;
-      return `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(tlabel(t))}</b><small>${n} of ${t.seats} seats \u00b7 ${n} QR pass${n === 1 ? '' : 'es'} ready</small></div>
-        <span class="sb-sd ${full ? 'groom' : ''}" style="${full ? '' : 'background:rgba(217,138,28,.18);color:var(--warn)'}">${full ? '\u2713 Complete' : (t.seats - n) + ' free'}</span></div>`; }).join('')
-      : '<div class="muted" style="padding:14px;text-align:center">No table has gate passes yet. Use the Table cards tab to create them.</div>') +
-      (loose.length ? '<div class="muted" style="padding:10px 4px;font-weight:600">Cards without a table:</div>' + loose.sort(byName).map(guestRow).join('') : '');
+    const rows = S.tables.filter(t => hasPasses(t.id) && hit(tlabel(t))).map(t =>
+      `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(tlabel(t))}</b><small>${passes(t.id)} QR passes \u00b7 ${t.seats} seats</small></div>${DONE}</div>`);
+    const loose = guests().filter(g => g.source === 'batch' && !g.table_id && hit(g.name)).sort(byName)
+      .map(g => readRow(g.name, 'Card without a table', '<button type="button" class="sb-rn" data-rename>Rename</button>')
+        .replace('class="sb-g"', 'class="sb-g" data-gid="' + E(g.id) + '"'));
+    $('#sbList').innerHTML = (rows.join('') || '<div class="muted" style="padding:14px;text-align:center">No table has gate passes yet. Use the Table cards tab to create them.</div>') + loose.join('');
   }
 
   function renderGuests() {
     if (cat === 'form') return renderFormGuests();
     if (cat === 'cards') return renderCardTables();
-    let list = guests();
+    let list = rsvps();
     const f = S.filter;
     if (f === 'unseated') list = list.filter(g => !g.table_id);
     else if (f === 'seated') list = list.filter(g => g.table_id);
     else if (f === 'groom' || f === 'bride') list = list.filter(g => g.side === f);
     else if (f === 'noside') list = list.filter(g => !g.side);
-    else if (f === 'forms') list = list.filter(g => g.source !== 'batch');
-    else if (f === 'cards') list = list.filter(g => g.source === 'batch');
-    if (cat === 'rsvp') list = list.filter(g => g.source !== 'batch'); else if (cat === 'cards') list = list.filter(g => g.source === 'batch');
     const q = S.q.trim().toLowerCase();
     if (q) list = list.filter(g => String(g.name || '').toLowerCase().includes(q));
     list.sort(byName);
     $('#sbList').innerHTML = list.length ? list.map(guestRow).join('')
-      : `<div class="muted" style="padding:14px;text-align:center">${guests().length ? 'Nobody here.' : 'No attending guests yet.'}</div>`;
+      : `<div class="muted" style="padding:14px;text-align:center">${rsvps().length ? 'Nobody here.' : 'No attending RSVP guests yet.'}</div>`;
   }
 
   function tableCard(t, gs) {
-    const fm = formAt()[String(t.id)] || 0, u = used(t.id) + fm, pct = Math.min(100, Math.round(u / t.seats * 100));
-    const cls = u > t.seats ? 'bad' : u === t.seats ? 'full' : '';
-    const here = gs.filter(g => g.table_id && same(g.table_id, t.id)).sort(byName);
-    const passes = here.filter(g => g.source === 'batch' && String(g.name) === tlabel(t));
-    const others = here.filter(g => !passes.includes(g));
-    const chips = (passes.length ? `<span class="sb-c">${E(tlabel(t))} <em>\u00d7${passes.reduce((s, g) => s + party(g), 0)} gate passes</em></span>` : '') +
-      others.map(g => {
+    const p = passes(t.id), fl = formList(t.id), here = gs.filter(g => g.source !== 'batch' && g.table_id && same(g.table_id, t.id)).sort(byName);
+    const done = locked(t.id), u = used(t.id) + formPeople(t.id), pct = done ? 100 : Math.min(100, Math.round(u / t.seats * 100));
+    const cls = u > t.seats ? 'bad' : done ? '' : u === t.seats ? 'full' : '';
+    const info = [p ? p + ' table-card passes' : '', fl.length ? formPeople(t.id) + " from the celebrant's form" : '',
+      done ? t.seats + ' seats' : u + ' / ' + t.seats + ' seats'].filter(Boolean).join(' \u00b7 ') + (u > t.seats ? ' \u00b7 over capacity' : '');
+    const chips = fl.map(g => `<span class="sb-c">${E(g.name)}${g.n > 1 ? ` <em>\u00d7${g.n}</em>` : ''}</span>`).join('') +
+      (p ? `<span class="sb-c">Table cards <em>\u00d7${p}</em></span>` : '') +
+      here.map(g => {
         const mism = S.settings.wedding && t.side && g.side && g.side !== t.side;
         return `<span class="sb-c ${g.side || ''} ${mism ? 'warn' : ''}" draggable="true" data-gid="${E(g.id)}" title="${mism ? 'Different side from this table' : ''}">${E(g.name)}${party(g) > 1 ? ` <em>\u00d7${party(g)}</em>` : ''}<button type="button" data-unseat aria-label="Unseat ${E(g.name)}">\u00d7</button></span>`;
       }).join('');
     const badge = S.settings.wedding && t.side ? `<span class="sb-sd ${t.side}">${E(sideLabel(t.side))}</span>` : '';
     return `<div class="sb-t ${cls}" data-tid="${E(t.id)}">
-      <div class="sb-th"><input type="checkbox" data-tpick="${E(t.id)}"${pick.has(String(t.id)) ? ' checked' : ''} aria-label="Select ${E(tlabel(t))}"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div>${locked(t.id) ? '<span class="sb-sd groom">\u2713 Complete</span>' : '<button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button>'}</div>
+      <div class="sb-th"><input type="checkbox" data-tpick="${E(t.id)}"${pick.has(String(t.id)) ? ' checked' : ''} aria-label="Select ${E(tlabel(t))}"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div>${done ? DONE : '<button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button>'}</div>
       <div class="sb-bar"><i style="width:${pct}%"></i></div>
-      <div class="sb-cnt">${u} / ${t.seats} seats${u > t.seats ? ' \u00b7 over capacity' : ''}</div>
-      <div class="sb-ts">${((fm ? `<span class="sb-c">Celebrant's form <em>\u00d7${fm}</em></span>` : '') + chips) || '<span class="muted">Drop guests here</span>'}</div></div>`;
+      <div class="sb-cnt">${E(info)}</div>
+      <div class="sb-ts">${chips || '<span class="muted">Drop RSVP guests here</span>'}</div></div>`;
   }
 
   function renderTables() {
-    const gs = guests(), f = cat === 'cards' ? 'cards' : cat === 'rsvp' ? 'forms' : S.filter, ppl = p => gs.filter(p).reduce((s, g) => s + party(g), 0);
-    const here = t => gs.filter(g => g.table_id && same(g.table_id, t.id));
-    let list = S.tables, note = '';
-    if (f === 'cards') {
-      list = S.tables.filter(t => here(t).some(g => g.source === 'batch'));
-      note = `<b>Table cards:</b> ${ppl(g => g.source === 'batch')} people on ${list.length} table${list.length === 1 ? '' : 's'}.`;
-    } else if (f === 'forms') {
-      const free = S.tables.reduce((s, t) => s + Math.max(0, t.seats - used(t.id)), 0), need = ppl(g => g.source !== 'batch' && !g.table_id);
-      list = S.tables.filter(t => used(t.id) < t.seats || here(t).some(g => g.source !== 'batch'));
-      note = `<b>RSVP guests:</b> ${ppl(g => g.source !== 'batch')} people, ${need} not seated. Free seats: ${free}. ` +
-        (need > free ? `<span style="color:var(--bad);font-weight:600">Short by ${need - free} seats. Create exactly ${need - free} in the Table names tab.</span>` : '<span style="color:var(--ok);font-weight:600">Enough seats.</span>');
-    }
-    if (cat === 'rsvp') list = S.tables.filter(t => !locked(t.id));
-    else if (cat === 'cards') list = S.tables.filter(t => hasPasses(t.id));
-    else if (cat === 'form') list = S.tables.filter(t => (formAt()[String(t.id)] || 0) > 0);
-    let tg = 0; try { tg = +lsGet('party-size-v1-' + evId()) || 0; } catch (e) { /* ignore */ }
-    const seats = S.tables.reduce((s, t) => s + t.seats, 0), total = ppl(() => true);
-    const top = `<div class="box" style="grid-column:1/-1;margin:0">${note ? note + '<br>' : ''}<b>All guests:</b> ${total}${tg ? ' of party size ' + tg : ''} \u00b7 seats: ${seats}` +
-      (tg && total > tg ? ` <span style="color:var(--bad);font-weight:600">\u00b7 over the party size by ${total - tg}</span>` : '') +
-      (tg && seats > tg ? ` <span style="color:var(--warn);font-weight:600">\u00b7 ${seats - tg} more seats than the party</span>` : '') + '</div>';
+    const gs = guests(), d = formData();
+    let list = S.tables;
+    if (cat === 'rsvp') list = list.filter(t => !locked(t.id));
+    else if (cat === 'cards') list = list.filter(t => hasPasses(t.id));
+    else if (cat === 'form') list = list.filter(t => formList(t.id).length);
     [...pick].forEach(id => { if (!S.tables.some(t => same(t.id, id))) pick.delete(id); });
+    const extra = cat === 'all' || cat === 'form' ? d.unlinked.map(u =>
+      `<div class="sb-t"><div class="sb-th"><div><b>${E(u.name)}</b></div>${DONE}</div><div class="sb-cnt">From the celebrant's form. Open the Hall map tab to add it to your table list.</div>
+       <div class="sb-ts">${u.guests.map(g => `<span class="sb-c">${E(g.name)}${g.n > 1 ? ` <em>\u00d7${g.n}</em>` : ''}</span>`).join('')}</div></div>`).join('') : '';
     const bar = `<div class="box" style="grid-column:1/-1;margin:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
       <button class="btn btn-line btn-sm" type="button" data-tsel="all">Select all</button>
       <button class="btn btn-line btn-sm" type="button" data-tsel="empty">Select empty tables</button>
       <button class="btn btn-line btn-sm" type="button" data-tsel="none">Clear</button>
       <button class="btn btn-sm" style="border:1px solid var(--bad);color:var(--bad)" type="button" data-tsel="del"${pick.size ? '' : ' disabled'}>Delete selected (${pick.size})</button></div>`;
-    $('#sbTables').innerHTML = top + bar + (list.length ? list.map(t => tableCard(t, gs)).join('')
-      : '<div class="sb-empty">No tables for this view yet.<br>Add tables in the <b>Table names</b> tab.</div>');
+    $('#sbTables').innerHTML = bar + (list.length || extra ? list.map(t => tableCard(t, gs)).join('') + extra
+      : '<div class="sb-empty">No tables for this view yet.</div>');
   }
 
-  const bud = document.createElement('div'); bud.className = 'box'; bud.id = 'sbBud';
+  const bud = document.createElement('div'); bud.className = 'box'; bud.id = 'sbBud'; bud.style.marginBottom = '14px';
   $('.sb-grid', sec).before(bud);
   function renderBudget() {
-    const tg = partySize(), b = getBudget(), sum = b.rsvp + b.cards + b.form, f = formStats();
-    const seated = { rsvp: seatedIn('rsvp'), cards: seatedIn('cards'), form: f.total - f.unseated };
-    const box = k => `<label class="muted">${CATS[k]} seats${k === 'cards' ? ' (automatic)' : ''}<input class="in" data-bud="${k}" type="number" min="0" value="${b[k] || ''}" placeholder="0" style="margin-top:4px"${k === 'cards' ? ' disabled' : ''}>
-      <small style="color:${k !== 'cards' && b[k] && seated[k] > b[k] ? 'var(--bad)' : 'var(--soft)'}">${k === 'cards' ? 'from the QR passes already made' : seated[k] + ' seated' + (b[k] ? ' of ' + b[k] : '')}</small></label>`;
-    bud.innerHTML = `<h3>Seat budget</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:start">
-      <label class="muted">Total guests (party size)<input class="in" data-bud="party" type="number" min="0" value="${tg || ''}" placeholder="e.g. 200" style="margin-top:4px"></label>
-      ${box('rsvp')}${box('cards')}${box('form')}</div>
-      <p style="margin-top:10px;font-weight:600;color:${tg && sum > tg ? 'var(--bad)' : tg && sum === tg ? 'var(--ok)' : 'inherit'}">${
-        !tg ? 'Type the total guests first. The three numbers can then never add up to more than it.'
-        : `Total: ${b.rsvp} + ${b.cards} + ${b.form} = ${sum} of ${tg} \u00b7 ${tg - sum >= 0 ? tg - sum + ' seats still to give out' : 'over by ' + (sum - tg)}`}</p>`;
+    const tt = totals(), tg = partySize();
+    const free = S.tables.filter(t => !locked(t.id)).reduce((s, t) => s + Math.max(0, t.seats - used(t.id)), 0);
+    const need = rsvps().filter(g => !g.table_id).reduce((s, g) => s + party(g), 0);
+    const box = (label, v, sub) => `<div class="c"><small>${label}</small><b>${v}</b><span>${sub}</span></div>`;
+    bud.innerHTML = `<h3>Seat budget (counted automatically)</h3><div class="cards" style="margin:0">
+      ${box('Total guests', tt.all, tg ? 'party size on Overview: ' + tg : 'all categories')}
+      ${box('RSVP seats', tt.rsvp, need + ' still to seat')}
+      ${box('Table cards seats', tt.cards, 'from the QR passes')}
+      ${box("Celebrant's form seats", tt.form, 'from the names typed')}</div>
+      <p style="margin-top:10px;font-weight:600;color:${need > free ? 'var(--bad)' : 'var(--ok)'}">${need > free
+        ? 'Short by ' + (need - free) + ' seats for RSVP guests. Add ' + (need - free) + ' more in the Table names tab.'
+        : free + ' free seats for RSVP guests.'}</p>`;
   }
-  bud.addEventListener('change', e => {
-    const k = e.target.dataset && e.target.dataset.bud; if (!k) return;
-    const v = Math.max(0, Math.floor(+e.target.value) || 0);
-    if (k === 'party') { lsSet('party-size-v1-' + evId(), String(v)); return renderSeating(); }
-    const tg = partySize(); if (!tg) { note('Type the total guests first.'); return renderSeating(); }
-    const b = getBudget(), others = b.rsvp + b.cards + b.form - b[k];
-    if (others + v > tg) { note('Too many: the party is ' + tg + ' and only ' + Math.max(0, tg - others) + ' seats are left for this group.'); return renderSeating(); }
-    b[k] = v; lsSet(bKey(), JSON.stringify(b)); renderSeating();
-  });
 
   function renderSeating() {
     if (sec.hidden) return;
@@ -524,7 +541,6 @@
   });
 
   /* ---------- printed cards: include them, set a side for a whole batch, give a card a name ---------- */
-  $('#sbCards').addEventListener('change', e => { S.cards = e.target.checked; renderSeating(); });
   $('#sbBatchW').addEventListener('click', e => {
     const s = e.target.dataset && e.target.dataset.bside;
     const b = $('#sbBatch').value;
@@ -599,11 +615,12 @@
     const k = b.dataset.tsel;
     if (k === 'all') S.tables.forEach(t => pick.add(String(t.id)));
     else if (k === 'none') pick.clear();
-    else if (k === 'empty') S.tables.forEach(t => { if (!used(t.id)) pick.add(String(t.id)); });
+    else if (k === 'empty') S.tables.forEach(t => { if (!used(t.id) && !formList(t.id).length) pick.add(String(t.id)); });
     else if (k === 'del') {
       const ids = [...pick]; if (!ids.length) return;
       const seated = ids.reduce((s, id) => s + used(id), 0);
-      if (!confirm('Delete ' + ids.length + ' table' + (ids.length > 1 ? 's' : '') + '?' + (seated ? '\n' + seated + ' seated people will become unseated.' : '') + '\nThis cannot be undone.')) return;
+      const done = ids.filter(id => locked(id)).length;
+      if (!confirm('Delete ' + ids.length + ' table' + (ids.length > 1 ? 's' : '') + '?' + (done ? '\n' + done + ' of them are complete (table cards or celebrant\'s form).' : '') + (seated ? '\n' + seated + ' seated people will become unseated.' : '') + '\nThis cannot be undone.')) return;
       let n = 0;
       for (const id of ids) {
         try { await rpc('seating_delete_table', { p_event: evId(), p_id: id }); n++; pick.delete(id); guests().forEach(g => { if (g.table_id && same(g.table_id, id)) g.table_id = null; }); }
@@ -686,7 +703,7 @@
       owner[t.id] = apart ? (t.side || (occ ? occ.side : null)) : null;
     });
     const order = { groom: 0, bride: 1 };
-    const todo = gs.filter(g => !g.table_id && (cat === 'rsvp' ? g.source !== 'batch' : cat === 'cards' ? g.source === 'batch' : true)).sort((a, b) =>
+    const todo = rsvps().filter(g => !g.table_id).sort((a, b) =>
       (order[a.side] ?? 2) - (order[b.side] ?? 2) || party(b) - party(a) || byName(a, b));
     let rows = []; let left = 0;
     for (const g of todo) {
@@ -700,16 +717,14 @@
       if (apart && g.side && !owner[t.id]) owner[t.id] = g.side;
       rows.push({ id: g.id, table_id: t.id });
     }
-    const cap = { cards: Infinity }; ['rsvp'].forEach(c => { const l = getBudget()[c]; cap[c] = l ? l - seatedIn(c) : Infinity; });
-    rows = rows.filter(r => { const g = gs.find(x => same(x.id, r.id)), c = catOf(g); if (cap[c] >= party(g)) { cap[c] -= party(g); return true; } left++; return false; });
-    if (!rows.length) return note(left ? 'No free seats left or budget remaining. Add tables/seats or raise the Seat budget.' : 'Everybody is already seated.');
+    if (!rows.length) return note(left ? 'No free seats left. Add tables or seats.' : 'Every RSVP guest is already seated.');
     await assign(rows);
     note(`Seated ${rows.length}.${left ? ' ' + left + ' did not fit. Add tables or seats.' : ''}`);
   });
   $('#sbClear').addEventListener('click', async () => {
-    const rows = guests().filter(g => g.table_id).map(g => ({ id: g.id, table_id: null }));
-    if (!rows.length) return note('Nobody is seated.');
-    if (!confirm(`Remove all ${rows.length} guests from their tables? The tables stay.`)) return;
+    const rows = rsvps().filter(g => g.table_id).map(g => ({ id: g.id, table_id: null }));
+    if (!rows.length) return note('No RSVP guest is seated.');
+    if (!confirm(`Remove all ${rows.length} RSVP guests from their tables? Table cards and the celebrant's list are not touched.`)) return;
     await assign(rows);
   });
   $('#sbCsv').addEventListener('click', () => {
@@ -718,6 +733,10 @@
       const t = S.tables.find(x => g.table_id && same(x.id, g.table_id));
       return [g.name, g.phone, sideLabel(g.side), t ? tlabel(t) : '', party(g)];
     }));
+    const d = formData(), addForm = (l, table) => l.forEach(g => { if (!g.dup) rows.push([g.name, '', '', table, g.n]); });
+    S.tables.forEach(t => addForm(d.byId[String(t.id)] || [], tlabel(t)));
+    d.unlinked.forEach(u => addForm(u.guests, u.name));
+    addForm(d.loose, '');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' }));
     a.download = 'seating.csv'; a.click();

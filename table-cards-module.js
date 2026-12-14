@@ -1,34 +1,17 @@
-/* table-cards-module.js : table QR cards, print sheets and designer exports */
+/* table-cards-module.js : one gate pass per seat, named after the table
+   This tab lists ONLY table-card tables. RSVP tables and the celebrant's tables are never shown here. */
 (function () {
   'use strict';
   const side = document.querySelector('.side'), main = document.querySelector('.main'), out = document.getElementById('out');
   if (!side || !main || !out || typeof sb === 'undefined') return;
-  const FIND_PAGE = 'https://hannas04.github.io/find-seats/';
   const ZIP_URLS = ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'];
-  const PDF_URLS = ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'];
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const evo = () => (typeof EV !== 'undefined' && EV ? EV : null);
   let tables = [], set = { wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, busy = false, sig = '';
-  function saveBlob(blob, name) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.rel = 'noopener';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
-  }
   const tl = t => t.name || 'Table ' + t.no;
   const sideName = s => s === 'groom' ? set.groom_label + "'s side" : s === 'bride' ? set.bride_label + "'s side" : '';
-  const link = t => FIND_PAGE + '?e=' + encodeURIComponent(evo().slug) + '&t=' + encodeURIComponent(t.id);
   const pause = () => new Promise(r => setTimeout(r));
-  const toBlob = c => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Picture failed')), 'image/png'));
-  const fileOf = t => {
-    const safeName = tl(t).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 30);
-    return 'table-' + String(t.no).padStart(3, '0') + (safeName ? '-' + safeName : '');
-  };
 
   const btn = document.createElement('button');
   btn.className = 'nav'; btn.type = 'button';
@@ -40,259 +23,56 @@
   sec.innerHTML = `<div class="bar"><div><h2>Table cards</h2><span class="muted" id="tcEv"></span></div>
     <button class="btn btn-line btn-sm" id="tcRef" type="button">Refresh</button></div>
     <p class="muted" id="tcMsg" role="status" style="margin-bottom:12px;font-weight:600"></p>
-    <div class="box"><p class="muted">One gate pass for every seat. Each pass admits 1 person, shows the table name at the gate, and has the table name and code printed under the QR. Tables come from the Table names tab.</p>
-      <div style="margin-top:12px"><button class="btn btn-acc" id="tcGate" type="button">Create gate passes for ALL tables + download ZIP</button></div></div>
-    <div class="box" style="margin-top:14px"><h3>Tables</h3><div id="tcList" class="muted">Loading...</div></div>`;
+    <div class="box"><h3>Make new table cards</h3>
+      <p class="muted">One gate pass for every seat, to print on the invitation. These tables show as Complete in the Seating tab.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:12px">
+        <label class="muted">How many tables<input class="in" id="tcCount" type="number" min="1" max="100" value="1"></label>
+        <label class="muted">Seats at each table<input class="in" id="tcSeatsN" type="number" min="1" max="60" value="10"></label></div>
+      <label class="muted" style="display:block;margin-top:10px">Table names (optional, one per line; this replaces "How many tables")
+        <textarea class="in" id="tcNames" rows="3" placeholder="Groom's family&#10;Bride's friends"></textarea></label>
+      <button class="btn btn-acc" id="tcNew" type="button" style="margin-top:12px">Create tables and gate passes</button>
+      <details style="margin-top:14px"><summary class="muted" style="cursor:pointer">Or make cards for empty tables you already created</summary>
+        <div id="tcFree" style="margin-top:10px"></div></details></div>
+    <div class="box" style="margin-top:14px"><h3>Table-card tables</h3><div id="tcList" class="muted">Loading...</div></div>`;
   main.appendChild(sec);
 
   btn.onclick = () => {
     $$('.nav').forEach(x => x.classList.toggle('on', x === btn));
     main.querySelectorAll(':scope > section').forEach(s => { s.hidden = s !== sec; });
     if (typeof stopCam === 'function') stopCam();
-    load();
+    load_();
   };
   $$('.nav[data-v]').forEach(b => b.addEventListener('click', () => { sec.hidden = true; }));
   const msg = t => { $('#tcMsg').textContent = t || ''; };
+  const low = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  let cards = [], formTables = new Set();
+
+  const people = g => 1 + (+g.plus_ones || 0);
+  const cardsAt = t => cards.filter(r => String(r.table_id) === String(t.id));
+  const rsvpAt = t => (typeof R !== 'undefined' && Array.isArray(R) ? R : [])
+    .filter(g => g.source !== 'batch' && g.status === 'attending' && String(g.table_id) === String(t.id));
+  const isCardTable = t => cardsAt(t).length > 0;
+  const isFree = t => !isCardTable(t) && !rsvpAt(t).length && !formTables.has(String(t.id));
 
   function paint() {
-    const seats = tables.reduce((s, t) => s + (+t.seats || 0), 0);
-    $('#tcList').innerHTML = tables.length ? '<p style="margin-bottom:10px;font-weight:600">' + tables.length + ' tables \u00b7 ' + seats + ' passes will be made</p><div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th></tr></thead><tbody>' +
-      tables.map(t => `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${t.seats}</td></tr>`).join('') + '</tbody></table></div>' : 'No tables yet. Add them in the Table names tab.';
-  }
-  async function load(quiet) {
-    const ev = evo();
-    if (!ev) { tables = []; sig = ''; paint(); return msg('Select an event first.'); }
-    $('#tcEv').textContent = 'For ' + ev.title;
-    if (!quiet) msg('Loading...');
-    try {
-      const { data, error } = await sb.rpc('seating_load', { p_event: ev.id });
-      if (error) throw new Error(error.message);
-      if (!data) throw new Error('No table data was returned.');
-      if (!evo() || String(evo().id) !== String(ev.id)) return;
-      set = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
-      const next = (data.tables || []).slice().sort((a, b) => a.no - b.no);
-      const nextSig = JSON.stringify([next.map(t => [t.id, t.name, t.seats, t.side]), set]);
-      tables = next;
-      if (nextSig !== sig) { sig = nextSig; paint(); }
-      if (!quiet) msg('');
-    } catch (e) {
-      if (!evo() || String(evo().id) !== String(ev.id)) return;
-      msg('Could not load tables: ' + (e.message || e));
-    }
-  }
-  $('#tcRef').onclick = () => load();
-  const evSel = document.getElementById('evSel');
-  if (evSel) evSel.addEventListener('change', () => { tables = []; sig = ''; if (!sec.hidden) load(); else paint(); });
-  setInterval(() => { if (!sec.hidden && !document.hidden && !busy) load(true); }, 10000);
-
-  /* ---- print sheet ---- */
-  $('#tcPrint').onclick = () => {
-    if (!evo() || !tables.length) return msg('No tables to print.');
-    if (typeof qrcode !== 'function') return msg('The QR tool did not load. Reload the page.');
-    const w = window.open('', '_blank'); if (!w) return msg('Allow pop-ups, then try again.');
-    const per = +$('#tcPer').value, cols = per === 6 ? 2 : per === 4 ? 2 : 1, showSeats = $('#tcSeats').checked;
-    const qrMm = per === 2 ? 90 : per === 4 ? 62 : 50, nameSize = per === 2 ? 30 : per === 4 ? 22 : 17;
-    const cards = tables.map(t => {
-      const q = qrcode(0, 'M'); q.addData(link(t)); q.make();
-      return `<div class="c"><div class="ev">${E(evo().title)}</div><img src="${q.createDataURL(6, 4)}" alt="" style="width:${qrMm}mm;height:${qrMm}mm">
-        <div class="nm" style="font-size:${nameSize}px">${E(tl(t))}</div>${t.side && set.wedding ? `<div class="sd">${E(sideName(t.side))}</div>` : ''}${showSeats ? `<div class="sd">${t.seats} seats</div>` : ''}</div>`;
-    }).join('');
-    const rows = per === 2 ? 2 : per === 4 ? 2 : 3;
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Table cards</title><style>
-      @page{size:A4;margin:8mm}body{margin:0;font-family:Arial,sans-serif;color:#2a1620}
-      .bar{padding:10px 14px;background:#fff1f6;display:flex;gap:10px;align-items:center;justify-content:space-between}.bar button{padding:8px 16px;border:0;border-radius:99px;background:#d6407a;color:#fff;font-weight:700;cursor:pointer}
-      .g{display:grid;grid-template-columns:repeat(${cols},1fr);gap:4mm;padding:4mm}
-      .c{border:1.5px dashed #c9a0b3;border-radius:3mm;padding:4mm;text-align:center;break-inside:avoid;page-break-inside:avoid;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:${Math.floor(270 / rows) - 8}mm}
-      .ev{font:700 11px Georgia,serif;margin-bottom:2mm}img{image-rendering:pixelated}.nm{font-family:Georgia,serif;font-weight:700;margin-top:3mm;word-break:break-word}.sd{font-size:12px;color:#8f1f4c;font-weight:700;margin-top:1mm}
-      @media print{.bar{display:none}}</style></head><body><div class="bar"><span>${tables.length} table cards. Print or save as PDF.</span><button onclick="window.print()">Print / Save as PDF</button></div><div class="g">${cards}</div></body></html>`);
-    w.document.close();
-  };
-
-  function loadScript(src) {
-    return new Promise((ok, no) => {
-      const s = document.createElement('script'), t = setTimeout(() => { s.remove(); no(new Error('timeout')); }, 15000);
-      s.src = src;
-      s.onload = () => { clearTimeout(t); ok(); };
-      s.onerror = () => { clearTimeout(t); s.remove(); no(new Error('blocked')); };
-      document.head.appendChild(s);
-    });
-  }
-  async function need(urls, test, label) {
-    if (test()) return;
-    for (const u of urls) { try { await loadScript(u); if (test()) return; } catch (e) { /* try next */ } }
-    throw new Error('Could not load the ' + label + ' tool. Check your internet or ad-blocker and try again.');
-  }
-  function ready() {
-    if (!evo() || !tables.length) { msg('No tables to export.'); return false; }
-    if (typeof qrcode !== 'function') { msg('The QR tool did not load. Reload the page.'); return false; }
-    return true;
-  }
-  function setBusy(on) {
-    busy = on;
-    $$('#v-tcards button').forEach(b => { b.disabled = on; });
-  }
-  function cardPng(t, showSeats) {
-    const W = 1000, H = 1250, c = document.createElement('canvas'); c.width = W; c.height = H;
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
-    const q = qrcode(0, 'M'); q.addData(link(t)); q.make();
-    const n = q.getModuleCount(), cell = Math.floor(760 / (n + 8)), box = cell * (n + 8), ox = (W - box) / 2, oy = 60;
-    x.fillStyle = '#000';
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + (j + 4) * cell, oy + (i + 4) * cell, cell, cell);
-    const name = tl(t); let fs = 110;
-    x.fillStyle = '#2a1620';
-    do { x.font = '700 ' + fs + 'px Georgia, serif'; fs -= 4; } while (x.measureText(name).width > W - 100 && fs > 30);
-    x.fillText(name, W / 2, oy + box + 130);
-    x.font = '500 40px Arial, sans-serif'; x.fillStyle = '#8f1f4c';
-    let y = oy + box + 195;
-    if (t.side && set.wedding) { x.fillText(sideName(t.side), W / 2, y); y += 55; }
-    if (showSeats) x.fillText(t.seats + ' seats', W / 2, y);
-    return c;
+    const list = tables.filter(isCardTable), free = tables.filter(isFree);
+    const total = list.reduce((s, t) => s + cardsAt(t).length, 0);
+    $('#tcList').innerHTML = list.length
+      ? `<p style="margin-bottom:10px;font-weight:600">${list.length} table${list.length === 1 ? '' : 's'} \u00b7 ${total} gate passes</p>
+        <div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th><th>Passes</th><th>Status</th></tr></thead><tbody>${list.map(t => {
+          const n = cardsAt(t).reduce((s, g) => s + people(g), 0), short = (+t.seats || 0) - n;
+          return `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${t.seats}</td><td>${n}</td><td>${short > 0
+            ? `<button class="btn btn-line btn-sm" type="button" data-finish="${E(t.id)}">Make ${short} missing</button>` : '<span class="pill ok">\u2713 Complete</span>'}</td></tr>`;
+        }).join('')}</tbody></table></div>
+        <button class="btn btn-acc" type="button" data-zip style="margin-top:12px">Download ZIP of all table cards</button>`
+      : 'No table cards yet. Make them above.';
+    const ticked = new Set($$('#tcFree input:checked').map(i => i.value));
+    $('#tcFree').innerHTML = free.length
+      ? free.map(t => `<label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" value="${E(t.id)}"${ticked.has(String(t.id)) ? ' checked' : ''}> ${E(tl(t))} <span class="muted">(${t.seats} seats)</span></label>`).join('') +
+        '<button class="btn btn-line btn-sm" type="button" data-use>Create passes for the ticked tables</button>'
+      : '<p class="muted">No empty tables.</p>';
   }
 
-  /* ---- PDF: one table per A4 page (all, or just one) ---- */
-  async function makePdf(list, fileName) {
-    if (busy || !ready()) return;
-    setBusy(true);
-    try {
-      await need(PDF_URLS, () => window.jspdf && window.jspdf.jsPDF, 'PDF');
-      const showSeats = $('#tcSeats').checked;
-      const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
-      for (let i = 0; i < list.length; i++) {
-        const c = cardPng(list[i], showSeats), w = 170, h = w * c.height / c.width;
-        if (i) pdf.addPage();
-        pdf.addImage(c.toDataURL('image/png'), 'PNG', (210 - w) / 2, (297 - h) / 2, w, h, undefined, 'FAST');
-        c.width = c.height = 0;
-        if (i % 3 === 0) { msg('Page ' + (i + 1) + ' of ' + list.length + '...'); await pause(); }
-      }
-      saveBlob(pdf.output('blob'), fileName);
-      msg('Downloaded ' + fileName + ' (' + list.length + ' page' + (list.length === 1 ? '' : 's') + ', one table per page).');
-    } catch (e) { msg('Failed: ' + (e.message || e)); }
-    finally { setBusy(false); }
-  }
-  $('#tcPdf').onclick = () => makePdf(tables, 'table-cards-' + (evo() ? evo().slug : 'event') + '.pdf');
-  /* ---- PDF: one page per seat, with its own QR and table name ---- */
-  const FOOD_PAGE = 'https://hannas04.github.io/food-order/';
-  function seatPng(title, t, no, total, url, code) {
-    const W = 700, H = 950, c = document.createElement('canvas'); c.width = W; c.height = H;
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
-    const fit = (text, weight, max, min, fam, width) => {
-      let fs = max;
-      do { x.font = weight + ' ' + fs + 'px ' + fam; fs -= 3; } while (x.measureText(text).width > width && fs > min);
-    };
-    x.fillStyle = '#8f1f4c'; fit(String(title), '700', 36, 18, 'Georgia, serif', W - 80); x.fillText(String(title), W / 2, 60);
-    const q = qrcode(0, 'M'); q.addData(url); q.make();
-    const n = q.getModuleCount(), cell = Math.max(2, Math.floor(520 / (n + 8))), box = cell * (n + 8), ox = (W - box) / 2, oy = 80;
-    x.fillStyle = '#000';
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + (j + 4) * cell, oy + (i + 4) * cell, cell, cell);
-    const name = tl(t);
-    x.fillStyle = '#2a1620'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 95);
-    if (code) { x.font = '700 34px "Courier New", monospace'; x.fillStyle = '#2a1620'; x.fillText(code, W / 2, oy + box + 150); }
-    return c;
-  }
-  $('#tcSeatPdf').onclick = async () => {
-    if (busy || !ready()) return;
-    const event = evo(), eventId = String(event.id), eventTables = tables.slice();
-    const food = $('#tcMode').value === 'food', total = eventTables.reduce((s, t) => s + Math.max(0, Math.floor(+t.seats || 0)), 0);
-    if (!total) return msg('The tables have no seats.');
-    if (!confirm('Make a ZIP with ' + total + ' pictures (one per seat) for "' + event.title + '"?')) return;
-    setBusy(true);
-    try {
-      await need(ZIP_URLS, () => window.JSZip, 'ZIP');
-      if (!evo() || String(evo().id) !== eventId) throw new Error('The selected event changed. Please try again.');
-      const codes = new Map();
-      if (food) {
-        const { data, error } = await sb.rpc('food_seats_list', { p_event: String(event.id) });
-        if (error) throw new Error('Could not read seat codes: ' + error.message);
-        if (!evo() || String(evo().id) !== eventId) throw new Error('The selected event changed. Please try again.');
-        (Array.isArray(data) ? data : []).filter(s => !s.spare).forEach(s => {
-          const id = String(s.table_id);
-          if (!codes.has(id)) codes.set(id, []);
-          codes.get(id).push(s);
-        });
-        codes.forEach(list => list.sort((a, b) => (+a.seat_no || 0) - (+b.seat_no || 0)));
-        const lacking = eventTables.filter(t => (codes.get(String(t.id)) || []).length < (+t.seats || 0)).map(tl);
-        if (lacking.length) throw new Error('These tables need seat codes first (Waiters tab → Create / update seat codes): ' +
-          lacking.slice(0, 5).join(', ') + (lacking.length > 5 ? '...' : ''));
-      }
-      const zip = new JSZip(), rows = ['table,seat,link'];
-      let done = 0;
-      for (const t of eventTables) {
-        const seats = Math.max(0, Math.floor(+t.seats || 0)), seatCodes = codes.get(String(t.id)) || [];
-        const folder = zip.folder(fileOf(t));
-        for (let k = 1; k <= seats; k++) {
-          if (!evo() || String(evo().id) !== eventId) throw new Error('The selected event changed. ZIP generation was stopped.');
-          const seat = food ? seatCodes.find(s => +s.seat_no === k) : null;
-          if (food && (!seat || !seat.code)) throw new Error('Missing food seat code for ' + tl(t) + ', seat ' + k + '. Refresh seat codes in Waiters.');
-          const url = food
-            ? FOOD_PAGE + '?e=' + encodeURIComponent(event.slug) + '&k=' + encodeURIComponent(seat.code)
-            : link(t) + '&s=' + k;
-          const code = seat ? String(seat.code).replace(/^(.{5})(.*)$/, '$1-$2') : '';
-          const c = seatPng(event.title, t, k, seats, url, code);
-          folder.file('seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
-          rows.push(['"' + tl(t).replace(/"/g, '""') + '"', k, url].join(','));
-          c.width = c.height = 0; done++;
-          if (done % 5 === 0) { msg('Drawing ' + done + ' of ' + total + '...'); await pause(); }
-        }
-      }
-      zip.file('seats.csv', rows.join('\r\n'));
-      msg('Building ZIP...');
-      saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true }), 'seat-cards-' + event.slug + '.zip');
-      msg('Downloaded seat-cards-' + event.slug + '.zip with ' + done + ' pictures, one per seat.');
-    } catch (e) {
-      msg('Failed: ' + (e.message || e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  $('#tcList').addEventListener('click', async e => {
-    const one = e.target.closest('[data-one]'), png = e.target.closest('[data-png]');
-    if (one) {
-      const t = tables.find(x => String(x.id) === one.dataset.one);
-      if (t) makePdf([t], 'table-card-' + String(t.no).padStart(3, '0') + '.pdf');
-    }
-    if (png && !busy && ready()) {
-      const t = tables.find(x => String(x.id) === png.dataset.png);
-      if (!t) return;
-      setBusy(true);
-      try {
-        const c = cardPng(t, $('#tcSeats').checked);
-        const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('The browser could not make a picture.')), 'image/png'));
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'table-card-' + String(t.no).padStart(3, '0') + '.png';
-        document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
-        c.width = c.height = 0;
-      } catch (x) { msg('Failed: ' + (x.message || x)); }
-      finally { setBusy(false); }
-    }
-  });
-  $('#tcZip').onclick = async () => {
-    if (busy || !ready()) return;
-    setBusy(true);
-    try {
-      await need(ZIP_URLS, () => window.JSZip, 'ZIP');
-      const zip = new JSZip(), showSeats = $('#tcSeats').checked, rows = ['table_no,table_name,side,seats,link'];
-      for (let i = 0; i < tables.length; i++) {
-        const t = tables[i], c = cardPng(t, showSeats);
-        const blob = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Picture failed')), 'image/png'));
-        const safeName = tl(t).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 30);
-        zip.file('table-' + String(t.no).padStart(3, '0') + (safeName ? '-' + safeName : '') + '.png', blob);
-        rows.push([t.no, tl(t), sideName(t.side), t.seats, link(t)].map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(','));
-        c.width = c.height = 0; msg('Drawing ' + (i + 1) + ' of ' + tables.length + '...');
-        await pause();
-      }
-      zip.file('tables.csv', rows.join('\r\n'));
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'table-cards-' + evo().slug + '.zip'; a.style.display = 'none';
-      document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
-      msg('Downloaded ' + tables.length + ' table cards.');
-    } catch (e) { msg('Failed: ' + (e.message || e)); }
-    finally { setBusy(false); }
-  };
-
-  /* ---- GATE PASSES for every table: 1 card per seat, named after the table, seated at it ---- */
-  const gb = document.getElementById('tcGate') || document.createElement('button');
-  gb.className = 'btn btn-acc'; gb.type = 'button'; gb.id = 'tcGate';
-  gb.textContent = 'Create gate passes for ALL tables + download ZIP';
-  const slugOf = t => ('T' + t.no + '-' + String(t.name || 'TABLE').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 20).replace(/-+$/, '');
   async function batchRows(ev, cols) {
     const all = [];
     for (let from = 0; ; from += 1000) {
@@ -302,7 +82,67 @@
     }
     return all;
   }
-  function passPng(t, k, total, code) {
+  const COLS = 'id,name,ticket_code,card_no,plus_ones,table_id,batch_label';
+  async function seatingData(ev) {
+    const { data, error } = await sb.rpc('seating_load', { p_event: ev });
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error('No table data was returned.');
+    return data;
+  }
+  /* tables the celebrant has typed names for (they must not get table cards) */
+  async function formTableIds(ev, list) {
+    const ids = new Set();
+    let off = false; try { off = localStorage.getItem('hall-sheet-on-v1-' + ev) === 'no'; } catch (e) { /* storage blocked */ }
+    if (off) return ids;
+    const { data, error } = await sb.rpc('sheet_admin_get', { p_event: ev });
+    if (error || !data) return ids;                     // no guest list set up
+    const doc = data.doc || {};
+    (doc.tables || []).forEach(st => {
+      if (!(doc.guests || []).some(g => g.t === st.k && String(g.name || '').trim())) return;
+      const t = list.find(x => st.tid && String(x.id) === String(st.tid)) || list.find(x => low(tl(x)) === low(st.name));
+      if (t) ids.add(String(t.id));
+    });
+    return ids;
+  }
+
+  async function load_(quiet) {
+    const ev = evo(); if (!ev) return msg('Select an event first.');
+    $('#tcEv').textContent = 'For ' + ev.title;
+    if (!quiet) msg('Loading...');
+    try {
+      const data = await seatingData(ev.id);
+      const next = (data.tables || []).slice().sort((a, b) => a.no - b.no);
+      const [rows, ft] = await Promise.all([batchRows(ev.id, COLS), formTableIds(ev.id, next)]);
+      if (!evo() || evo().id !== ev.id) return;
+      set = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
+      tables = next; cards = rows; formTables = ft;
+      const s = JSON.stringify([next.map(t => [t.id, t.name, t.seats, t.side, cardsAt(t).length, rsvpAt(t).length, ft.has(String(t.id))]), set]);
+      if (s !== sig) { sig = s; paint(); }
+      if (!quiet) msg('');
+    } catch (e) { msg('Could not load tables: ' + (e.message || e)); }
+  }
+  $('#tcRef').onclick = () => { sig = ''; load_(); };
+  const evSel = document.getElementById('evSel');
+  if (evSel) evSel.addEventListener('change', () => { tables = []; cards = []; sig = ''; $('#tcList').textContent = 'Loading...'; $('#tcFree').innerHTML = ''; msg(''); if (!sec.hidden) load_(); });
+  setInterval(() => { if (!sec.hidden && !document.hidden && !busy) load_(true); }, 10000);
+
+  /* ---- helpers ---- */
+  const toBlob = c => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('The browser could not make the picture.')), 'image/png'));
+  function saveBlob(blob, name) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
+  }
+  function loadScript(src) {
+    return new Promise((ok, no) => { const s = document.createElement('script'); const t = setTimeout(() => { s.remove(); no(); }, 15000); s.src = src; s.onload = () => { clearTimeout(t); ok(); }; s.onerror = () => { clearTimeout(t); s.remove(); no(); }; document.head.appendChild(s); });
+  }
+  async function needZip() {
+    if (window.JSZip) return;
+    for (const u of ZIP_URLS) { try { await loadScript(u); if (window.JSZip) return; } catch (e) { /* next */ } }
+    throw new Error('Could not load the ZIP tool. Check your internet or ad-blocker and try again.');
+  }
+  const fileOf = t => String(t.no).padStart(3, '0') + '-' + tl(t).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 30);
+  const slugOf = t => ('T' + t.no + '-' + String(t.name || 'TABLE').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 20).replace(/-+$/, '');
+  function passPng(t, code) {
     const W = 800, H = 1000, c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.textAlign = 'center'; x.textBaseline = 'alphabetic';
     const fit = (text, wt, max, min, fam, width) => { let fs = max; do { x.font = wt + ' ' + fs + 'px ' + fam; fs -= 3; } while (x.measureText(text).width > width && fs > min); };
@@ -312,56 +152,128 @@
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + (j + 4) * cell, oy + (i + 4) * cell, cell, cell);
     const name = tl(t);
     x.fillStyle = '#000'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 90);
-    x.font = '700 60px "Courier New", monospace'; x.fillStyle = '#000'; x.fillText(code, W / 2, oy + box + 170);
+    x.font = '700 60px "Courier New", monospace'; x.fillText(code, W / 2, oy + box + 170);
     return c;
   }
-  gb.onclick = async () => {
-    if (busy || !ready()) return;
-    const ev = evo().id, total = tables.reduce((s, t) => s + (+t.seats || 0), 0);
-    if (!total) return msg('The tables have no seats.');
-    if (!confirm('Create ' + total + ' gate passes (1 per seat) for "' + evo().title + '", named after each table and seated there?\nTables that already have passes are skipped.')) return;
+
+  /* ---- make sure a table has one named, seated pass for every seat (safe to run again) ---- */
+  async function ensurePasses(ev, t) {
+    let all = await batchRows(ev, COLS);
+    const at = () => all.filter(r => String(r.table_id) === String(t.id));
+    const seatRows = async ids => {
+      for (let i = 0; i < ids.length; i += 100) {
+        const { error } = await sb.rpc('seat_assign', { p_event: ev, p_rows: ids.slice(i, i + 100).map(id => ({ id, table_id: t.id })) });
+        if (error) throw new Error('Seating ' + tl(t) + ': ' + error.message);
+      }
+    };
+    let need = (+t.seats || 0) - at().reduce((s, r) => s + people(r), 0);
+    const base = slugOf(t), stem = base.slice(0, 16).replace(/-+$/, '');
+    const mineLabel = l => l === base || (String(l).startsWith(stem + '-') && /^\d+$/.test(String(l).slice(stem.length + 1)));
+    /* passes made earlier but never seated (a lost connection half way) are used first */
+    const spare = all.filter(r => !r.table_id && mineLabel(r.batch_label)).slice(0, Math.max(0, need));
+    if (spare.length) { await seatRows(spare.map(r => r.id)); need -= spare.length; }
+    if (need > 0) {
+      const used = new Set(all.map(r => r.batch_label));
+      let label = base, k = 2;
+      while (used.has(label)) label = stem + '-' + (k++);
+      const made = await sb.rpc('create_card_batch', { p_event: ev, p_count: need, p_admits: 1, p_label: label });
+      if (made.error) throw new Error(tl(t) + ': ' + made.error.message);
+      all = await batchRows(ev, COLS);
+      await seatRows(all.filter(r => r.batch_label === label && !r.table_id).map(r => r.id));
+    }
+    all = await batchRows(ev, COLS);
+    const unnamed = at().filter(r => !r.name || /-\d{3}$/.test(r.name));
+    for (let i = 0; i < unnamed.length; i += 8) {
+      const res = await Promise.all(unnamed.slice(i, i + 8).map(r => sb.rpc('card_set_name', { p_event: ev, p_id: String(r.id), p_name: tl(t).slice(0, 60) })));
+      const bad = res.find(r => r.error); if (bad) throw new Error('Naming ' + tl(t) + ': ' + bad.error.message);
+    }
+  }
+
+  async function buildZip(ev, event) {
+    await needZip();
+    const rows = await batchRows(ev, COLS);
+    const byTable = new Map(tables.map(t => [String(t.id), t])), zip = new JSZip(), csv = ['table,seat,code'];
+    const count = {}; let done = 0;
+    for (const r of rows) {
+      const t = byTable.get(String(r.table_id)); if (!t) continue;
+      const k = count[t.id] = (count[t.id] || 0) + 1;
+      const c = passPng(t, r.ticket_code);
+      zip.file(fileOf(t) + '-seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
+      csv.push(['"' + tl(t).replace(/"/g, '""') + '"', k, r.ticket_code].join(','));
+      c.width = c.height = 0; done++;
+      if (done % 5 === 0) { msg('Drawing ' + done + ' passes...'); await pause(); }
+    }
+    if (!done) throw new Error('There are no table cards to download yet.');
+    zip.file('passes.csv', csv.join('\r\n'));
+    const name = 'table-gate-passes-' + event.slug + '.zip';
+    saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true }), name);
+    return 'Downloaded ' + name + ' with ' + done + ' passes.';
+  }
+
+  /* one job at a time, buttons locked while it runs */
+  async function run(job) {
+    if (busy || !evo()) return;
+    if (typeof qrcode !== 'function') return msg('The QR tool did not load. Reload the page.');
+    const event = evo();
     busy = true; $$('#v-tcards button').forEach(b => { b.disabled = true; });
-    try {
-      let rows = await batchRows(ev, 'batch_label');
-      const have = new Set(rows.map(r => r.batch_label));
-      let made = 0;
-      for (const t of tables) {
-        const label = slugOf(t); if (have.has(label)) continue;
-        msg('Creating passes for ' + tl(t) + '...');
-        const r1 = await sb.rpc('create_card_batch', { p_event: ev, p_count: +t.seats, p_admits: 1, p_label: label });
-        if (r1.error) throw new Error(tl(t) + ': ' + r1.error.message);
-        const mine = (await batchRows(ev, 'id,batch_label')).filter(r => r.batch_label === label);
-        for (let i = 0; i < mine.length; i += 100) {
-          const r2 = await sb.rpc('seat_assign', { p_event: ev, p_rows: mine.slice(i, i + 100).map(r => ({ id: r.id, table_id: t.id })) });
-          if (r2.error) throw new Error('Seating ' + tl(t) + ': ' + r2.error.message);
-        }
-        for (let i = 0; i < mine.length; i += 8) {
-          const res = await Promise.all(mine.slice(i, i + 8).map(r => sb.rpc('card_set_name', { p_event: ev, p_id: String(r.id), p_name: tl(t).slice(0, 60) })));
-          const bad = res.find(r => r.error); if (bad) throw new Error('Naming ' + tl(t) + ': ' + bad.error.message);
-        }
-        made++;
-      }
-      msg('Passes ready (' + made + ' tables created). Building ZIP...');
-      await need(ZIP_URLS, () => window.JSZip, 'ZIP');
-      rows = await batchRows(ev, 'ticket_code,card_no,table_id,batch_label');
-      const byTable = new Map(tables.map(t => [String(t.id), t])), zip = new JSZip(), csv = ['table,seat,code'];
-      const count = {}; let done = 0;
-      for (const r of rows) {
-        const t = byTable.get(String(r.table_id)); if (!t) continue;
-        const k = count[t.id] = (count[t.id] || 0) + 1;
-        const c = passPng(t, k, t.seats, r.ticket_code);
-        zip.file(fileOf(t) + '-seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
-        csv.push(['"' + tl(t).replace(/"/g, '""') + '"', k, r.ticket_code].join(','));
-        c.width = c.height = 0; done++;
-        if (done % 5 === 0) { msg('Drawing ' + done + ' passes...'); await pause(); }
-      }
-      zip.file('passes.csv', csv.join('\r\n'));
-      saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true }), 'table-gate-passes-' + evo().slug + '.zip');
-      msg('Downloaded table-gate-passes-' + evo().slug + '.zip with ' + done + ' passes.');
-      if (typeof load === 'function') load(true);
-    } catch (e) { msg('Failed: ' + (e.message || e)); }
-    finally { busy = false; $$('#v-tcards button').forEach(b => { b.disabled = false; }); }
-  };
+    let end = '';
+    try { end = await job(event.id, event) || ''; }
+    catch (e) { end = 'Failed: ' + (e.message || e) + ' Press the button again to finish.'; }
+    finally {
+      busy = false; sig = '';
+      await load_(true);
+      $$('#v-tcards button').forEach(b => { b.disabled = false; });
+      msg(end);
+      if (typeof window.load === 'function') window.load(true);
+    }
+  }
+  async function makeFor(ev, list) {
+    for (let i = 0; i < list.length; i++) {
+      if (!evo() || evo().id !== ev) throw new Error('The selected event changed.');
+      msg('Creating passes for ' + tl(list[i]) + ' (' + (i + 1) + ' of ' + list.length + ')...');
+      await ensurePasses(ev, list[i]);
+    }
+  }
+
+  $('#tcNew').onclick = () => run(async (ev, event) => {
+    const seats = Math.max(1, Math.min(60, Math.floor(+$('#tcSeatsN').value) || 10));
+    const typed = $('#tcNames').value.split('\n').map(s => s.trim().slice(0, 40)).filter(Boolean);
+    const names = typed.length ? typed : Array(Math.max(1, Math.min(100, Math.floor(+$('#tcCount').value) || 1))).fill('');
+    const have = new Set(((await seatingData(ev)).tables || []).map(t => low(tl(t))));
+    const clash = typed.find((n, i) => have.has(low(n)) || typed.findIndex(x => low(x) === low(n)) !== i);
+    if (clash) return 'The name "' + clash + '" is already used. Choose another name.';
+    if (!confirm('Create ' + names.length + ' table(s) of ' + seats + ' seats with ' + names.length * seats + ' gate passes for "' + event.title + '"?')) return '';
+    for (let i = 0; i < names.length; i++) {
+      if (!evo() || evo().id !== ev) throw new Error('The selected event changed.');
+      msg('Creating table ' + (i + 1) + ' of ' + names.length + '...');
+      const before = new Set(((await seatingData(ev)).tables || []).map(t => String(t.id)));
+      const { error } = await sb.rpc('seating_save_table', { p_event: ev, p_id: null, p_name: names[i], p_seats: seats, p_side: '', p_shape: 'round' });
+      if (error) throw new Error(error.message);
+      const t = ((await seatingData(ev)).tables || []).find(x => !before.has(String(x.id)));
+      if (!t) throw new Error('The new table could not be found.');
+      await ensurePasses(ev, t);
+    }
+    $('#tcNames').value = '';
+    try { localStorage.setItem('seating-mode-v1-' + ev, 'yes'); } catch (e) { /* storage blocked */ }
+    tables = ((await seatingData(ev)).tables || []).slice().sort((a, b) => a.no - b.no);
+    return await buildZip(ev, event);
+  });
+
+  sec.addEventListener('click', e => {
+    const finish = e.target.closest('[data-finish]');
+    if (finish) {
+      const t = tables.find(x => String(x.id) === finish.dataset.finish);
+      if (t) run(async ev => { await makeFor(ev, [t]); return tl(t) + ' is complete.'; });
+    } else if (e.target.closest('[data-zip]')) run(buildZip);
+    else if (e.target.closest('[data-use]')) {
+      const ids = new Set($$('#tcFree input:checked').map(i => i.value));
+      const list = tables.filter(t => ids.has(String(t.id)) && isFree(t));
+      if (!list.length) return msg('Tick at least one table.');
+      const total = list.reduce((s, t) => s + (+t.seats || 0), 0);
+      if (!confirm('Create ' + total + ' gate passes (1 per seat) for ' + list.length + ' table(s)?')) return;
+      run(async (ev, event) => { await makeFor(ev, list); return await buildZip(ev, event); });
+    }
+  });
 
   /* gate: a link-style QR is not a pass, say so clearly */
   if (typeof window.verify === 'function' && typeof window.showRes === 'function') {

@@ -13,30 +13,42 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
 
 const skip = url => !/^https?:$/.test(url.protocol) || /\.supabase\.(co|in)$/.test(url.hostname);
 const good = res => res && (res.ok || res.type === 'opaque');
+/* saving must never break a page load (full storage, partial responses) */
+const save = async (cache, key, res) => { try { await cache.put(key, res); } catch (e) { /* not saved */ } };
 
 async function pageFirstNetwork(req) {
   const cache = await caches.open(CACHE);
+  const scope = self.registration.scope;
+  const path = req.url.split(/[?#]/)[0];
+  /* only the dashboard itself may fall back to the saved dashboard */
+  const saved = async () => (await cache.match(req, { ignoreSearch: true })) ||
+    (path === scope || path === scope + 'index.html'
+      ? (await cache.match(scope, { ignoreSearch: true })) || (await cache.match(scope + 'index.html', { ignoreSearch: true }))
+      : undefined);
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 3500);
   try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 3500);
     const res = await fetch(req, { signal: ctl.signal });
-    clearTimeout(t);
-    if (good(res)) await cache.put(req, res.clone());
+    if (res.ok) await save(cache, req, res.clone());
+    else if (res.status >= 500) return (await saved()) || res;      // server is down: use the saved page
     return res;
   } catch (e) {
-    return (await cache.match(req, { ignoreSearch: true })) ||
-      (await cache.match(self.registration.scope, { ignoreSearch: true })) ||
-      (await cache.match(self.registration.scope + 'index.html', { ignoreSearch: true })) ||
-      Response.error();
+    return (await saved()) || Response.error();
+  } finally {
+    clearTimeout(t);
   }
 }
 
 async function savedFirst(e, req) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match(req);
-  const fresh = fetch(req).then(res => { if (good(res)) cache.put(req, res.clone()); return res; }).catch(() => null);
-  if (saved) { e.waitUntil(fresh); return saved; }
-  return (await fresh) || Response.error();
+  const fresh = fetch(req).then(async res => {
+    /* an "opaque" answer may hide an error page, so it never replaces a copy we already have */
+    if (res.ok || (res.type === 'opaque' && !saved)) await save(cache, req, res.clone());
+    return res;
+  }).catch(() => null);
+  e.waitUntil(fresh);
+  return saved || (await fresh) || Response.error();
 }
 
 self.addEventListener('fetch', e => {
