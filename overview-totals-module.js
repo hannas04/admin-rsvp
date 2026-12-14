@@ -61,13 +61,66 @@
       <div class="tw"><table style="min-width:0"><thead><tr><th>Source</th><th>Guests</th><th>Detail</th></tr></thead><tbody>
         ${row('RSVP guests', pr, rsvp.length + ' passes (with plus-ones)')}
         ${row('Table gate passes (at a table)', pc - looseN, (pass.length - loose.length) + ' cards')}
-        ${looseN ? row('Passes with no table', looseN, batchText) : ''}
+        ${looseN ? row('Passes with no table', looseN, batchText + '<br><button class="btn btn-acc btn-sm" type="button" id="otSeat">Put them on tables</button> <button class="btn btn-line btn-sm" type="button" id="otDel">Delete these test passes</button>') : ''}
         ${row('Celebrant\'s guest list', pl, ls('hall-sheet-on-v1-' + ev.id) === 'yes' ? 'typed by the celebrant' : 'switched off')}
         <tr><td><b>Total</b></td><td><b>${total}</b></td><td class="muted">${target ? Math.round(total / target * 100) + '% of ' + target : ''}</td></tr></tbody></table></div>
       <p class="muted" style="margin-top:8px">Declined guests are not counted. A name on both the RSVP list and the celebrant's list is counted once.</p>`;
+    const seatBtn = $('#otSeat', box); if (seatBtn) seatBtn.onclick = () => fixLoose(loose, false);
+    const delBtn = $('#otDel', box); if (delBtn) delBtn.onclick = () => fixLoose(loose, true);
     $('#otSave', box).onclick = async () => { await RULE.save($('#otTarget', box).value, $('#otPer', box).value); paint(); };
     const fix = $('#otFix', box); if (fix) fix.onclick = () => resize(odd, per);
   }
+  const key = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  async function fixLoose(list, remove) {
+    const ev = evo(); if (!ev || busy || !list.length) return;
+    const say = t => { if (typeof toast === 'function') toast(t); };
+    const per = RULE.per() || 10, used = {}, rows = [], fresh = [];
+    R.forEach(g => { if (g.table_id && g.status === 'attending' && !RULE.isFormPass(g)) used[g.table_id] = (used[g.table_id] || 0) + party(g); });
+    const spots = tablesList.map(t => ({ id: t.id, name: t.name || '', free: (+t.seats || 0) - (used[t.id] || 0) }));
+    const names = new Set(spots.map(s => key(s.name)));
+    if (remove) {
+      if (!confirm('Delete ' + list.length + ' passes that have no table? Their QR codes will stop working. This cannot be undone.')) return;
+    } else {
+      list.forEach(g => {
+        const label = g.batch_label || 'CARDS', base = label.replace(/^T\d+-/, ''), k = key(base), n = party(g);
+        let s = spots.find(x => x.free >= n && (x.group === k || key(x.name) === k || (label.length >= 19 && key(x.name).startsWith(k))));
+        if (!s) {
+          const first = base.replace(/-/g, ' ').slice(0, 36); let name = first, i = 1;
+          while (names.has(key(name))) name = first + ' ' + (++i);
+          names.add(key(name)); s = { name, free: per, group: k }; spots.push(s); fresh.push(s);
+        }
+        s.free -= n; rows.push({ g, s });
+      });
+      if (!confirm('Seat ' + list.length + ' passes.' + (fresh.length ? '\nNew tables: ' + fresh.map(s => s.name).join(', ') : '') + '\n\nIf these are only tests, press Cancel and use Delete instead.')) return;
+    }
+    busy = true;
+    try {
+      if (remove) {
+        for (let i = 0; i < list.length; i += 100) {
+          const { error } = await sb.from('rsvps').delete().in('id', list.slice(i, i + 100).map(g => g.id));
+          if (error) throw new Error(error.message);
+        }
+      } else {
+        for (const s of fresh) {
+          const made = await sb.rpc('seating_save_table', { p_event: ev.id, p_id: null, p_name: s.name, p_seats: per, p_side: '', p_shape: 'round' });
+          if (made.error) throw new Error(made.error.message);
+          const l = await sb.rpc('seating_load', { p_event: ev.id });
+          const t = l.data && l.data.tables.find(x => x.name === s.name);
+          if (!t) throw new Error('New table not found: ' + s.name);
+          s.id = t.id;
+        }
+        for (let i = 0; i < rows.length; i += 100) {
+          const { error } = await sb.rpc('seat_assign', { p_event: ev.id, p_rows: rows.slice(i, i + 100).map(r => ({ id: r.g.id, table_id: r.s.id })) });
+          if (error) throw new Error(error.message);
+        }
+      }
+      say(remove ? 'Passes deleted' : 'Passes seated');
+    } catch (e) { say('Stopped: ' + e.message); }
+    busy = false;
+    if (typeof window.load === 'function') await window.load(true);
+    await pull();
+  }
+
   /* bring existing tables into line with the rule; a table holding more people than that is left alone */
   async function resize(list, per) {
     const ev = evo(); if (!ev || busy) return;
