@@ -183,7 +183,7 @@
     head: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="9" width="22" height="6" rx="2"/><path d="M5 5h14M5 19h14"/></svg>'
   };
   const party = g => 1 + (+g.plus_ones || 0);
-  const guests = () => (typeof R === 'undefined' ? [] : R.filter(r => r.status === 'attending'));
+  const guests = () => (typeof R === 'undefined' ? [] : R.filter(r => r.status === 'attending' && !RULE.isFormPass(r)));
   const rsvps = () => guests().filter(g => g.source !== 'batch');
   const low = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const tlabel = t => t.name || 'Table ' + t.no;
@@ -340,7 +340,7 @@
 
   function renderBatchTools() {
     const all = typeof R === 'undefined' ? [] : R;
-    const labels = [...new Set(all.filter(r => r.source === 'batch').map(r => r.batch_label))];
+    const labels = [...new Set(all.filter(r => r.source === 'batch' && !RULE.isFormPass(r)).map(r => r.batch_label))];
     const sel = $('#sbBatch'), cur = sel.value;
     sel.innerHTML = labels.map(l => `<option value="${E(l)}">${E(l)}</option>`).join('');
     if (labels.includes(cur)) sel.value = cur;
@@ -545,7 +545,7 @@
     const s = e.target.dataset && e.target.dataset.bside;
     const b = $('#sbBatch').value;
     if (!s || !b) return;
-    const rows = R.filter(r => r.source === 'batch' && r.batch_label === b && r.status === 'attending')
+    const rows = R.filter(r => r.source === 'batch' && !RULE.isFormPass(r) && r.batch_label === b && r.status === 'attending')
       .map(r => ({ id: r.id, side: s === 'none' ? null : s }));
     assign(rows);
   });
@@ -634,16 +634,15 @@
 
   let editing = null;
   function openDlg(t) {
-    if (!t) {
-      const tg = partySize(), have = seatsNow();
-      if (tg && have >= tg) return note('The tables already seat all ' + tg + ' guests. No more tables are needed.');
-    }
+    if (!t && RULE.needed() && S.tables.length >= RULE.needed()) return note('You already have all ' + RULE.needed() + ' tables for ' + RULE.total() + ' guests.');
     editing = t || null;
     $('#sbDlgT').textContent = t ? 'Edit ' + tlabel(t) : 'Add tables';
     $('#sbCountW').hidden = !!t;
     $('#sbCount').value = 1;
     $('#sbN').value = t ? (t.name || '') : '';
-    $('#sbSeats').value = t ? t.seats : 8;
+    $('#sbSeats').value = RULE.per() || (t ? t.seats : 8);
+    $('#sbSeats').readOnly = !!RULE.per();
+    $('#sbSeats').title = RULE.per() ? 'Set on Overview: every table has ' + RULE.per() + ' seats' : '';
     $('#sbShape').value = t ? t.shape : 'round';
     $('#sbSideW').hidden = !S.settings.wedding;
     $('#sbSide').innerHTML = '<option value="">Anyone</option><option value="groom">' + E(sideLabel('groom')) + '</option><option value="bride">' + E(sideLabel('bride')) + '</option>';
@@ -655,17 +654,13 @@
   $('#sbDlgX').addEventListener('click', () => dlg.close());
   $('#sbForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const seats = Math.max(1, Math.min(60, +$('#sbSeats').value || 8));
+    const seats = RULE.per() || Math.max(1, Math.min(60, +$('#sbSeats').value || 8));
     const sideV = S.settings.wedding ? $('#sbSide').value : '';
     const shape = $('#sbShape').value, name = $('#sbN').value.trim(), ev = evId();
-    const tg = partySize();
-    if (tg) {
-      const others = seatsNow() - (editing ? (+editing.seats || 0) : 0);
-      const cnt = editing ? 1 : Math.max(1, Math.min(100, +$('#sbCount').value || 1));
-      if (others + cnt * seats > tg) {
-        const room = Math.max(0, tg - others);
-        return note('That is too many seats: the party is ' + tg + ' and only ' + room + ' more seats are needed' + (!editing && seats ? ' (' + Math.floor(room / seats) + ' table' + (Math.floor(room / seats) === 1 ? '' : 's') + ' of ' + seats + ').' : '.'));
-      }
+    if (editing && used(editing.id) + formPeople(editing.id) > seats) return note('This table already holds more than ' + seats + ' people. Move some first.');
+    if (!editing && RULE.needed()) {
+      const room = Math.max(0, RULE.needed() - S.tables.length);
+      if (Math.max(1, +$('#sbCount').value || 1) > room) return note('Only ' + room + ' more table' + (room === 1 ? '' : 's') + ' needed for ' + RULE.total() + ' guests.');
     }
     try {
       if (editing) {

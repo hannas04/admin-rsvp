@@ -135,7 +135,7 @@
     catch (e) { list.textContent = 'Could not load print batches: ' + e.message; return; }
     if (!EV || EV.id !== eventId) return;               // user switched event meanwhile
     const batches = new Map();
-    rows.forEach(r => { if (r.batch_label) batches.set(r.batch_label, (batches.get(r.batch_label) || 0) + 1); });
+    rows.forEach(r => { if (r.batch_label && !/^FM-/.test(r.batch_label)) batches.set(r.batch_label, (batches.get(r.batch_label) || 0) + 1); });
     if (!batches.size) { list.textContent = 'No print batches for this event yet.'; return; }
     list.innerHTML = `<div class="tw"><table style="min-width:0"><thead><tr><th>Batch</th><th>Cards</th><th></th></tr></thead><tbody>${
       [...batches].map(([name, count]) => `<tr><td><b>${escapeHtml(name)}</b></td><td>${count}</td><td><button class="btn btn-line btn-sm" type="button" data-print-zip="${escapeHtml(name)}"${working ? ' disabled' : ''}>Download designer ZIP</button></td></tr>`).join('')

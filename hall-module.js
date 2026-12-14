@@ -158,6 +158,7 @@
     const cardsAt = {};
     if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => {
       if (!g.table_id || g.status !== 'attending') return;
+      if (RULE.isFormPass(g)) return;
       if (g.source === 'batch') cardsAt[String(g.table_id)] = (cardsAt[String(g.table_id)] || 0) + 1 + (+g.plus_ones || 0);
       else add(String(g.table_id), g.name, +g.plus_ones || 0, 'RSVP');
     });
@@ -352,24 +353,20 @@
   /* people already covered by table gate passes, per table */
   function cardPeople() {
     const m = {};
-    if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => { if (g.source === 'batch' && g.table_id && g.status === 'attending') m[String(g.table_id)] = (m[String(g.table_id)] || 0) + 1 + (+g.plus_ones || 0); });
+    if (typeof R !== 'undefined' && Array.isArray(R)) R.forEach(g => { if (g.source === 'batch' && !RULE.isFormPass(g) && g.table_id && g.status === 'attending') m[String(g.table_id)] = (m[String(g.table_id)] || 0) + 1 + (+g.plus_ones || 0); });
     return m;
   }
   function linkTables() {
     if (!tablesOk) return;
     const D = sh.doc, ids = new Set(tables.map(t => String(t.id)));
-    D.tables = D.tables.filter(t => !t.tid || ids.has(t.tid) || D.guests.some(g => g.t === t.k));
+    /* rows that start with t_ were copied in from Seating: keep them only if somebody typed a name there */
+    D.tables = D.tables.filter(t => D.guests.some(g => g.t === t.k) || (!String(t.k).startsWith('t_') && (!t.tid || ids.has(t.tid))));
     D.tables.forEach(t => { if (t.tid && !ids.has(t.tid)) t.tid = ''; });
     const cardsAt = cardPeople();
     tables.forEach(t => {
       const tid = String(t.id), name = tlabel(t).slice(0, 40), total = +t.seats || 8, left = total - (cardsAt[tid] || 0);
       let row = D.tables.find(x => x.tid === tid) || D.tables.find(x => !x.tid && low(x.name) === low(name));
-      if (left <= 0) {
-        if (row && !D.guests.some(g => g.t === row.k)) D.tables = D.tables.filter(x => x !== row);
-        return;
-      }
-      if (!row) D.tables.push({ k: 't_' + tid.slice(0, 38), tid, name, seats: Math.min(60, left) });
-      else Object.assign(row, { tid, name, seats: Math.min(60, left) });
+      if (row) Object.assign(row, { tid, name, seats: Math.max(1, Math.min(60, left)) });
     });
   }
   async function refreshSheet() {
@@ -416,7 +413,8 @@
     const fresh = newTables().map(t => t.k).join(',');
     if (fresh && fresh !== autoTried && !sheetBusy) { autoTried = fresh; makeTables(); return; }
     if (!drag) { renderCanvas(); renderTables(); if (!$('#hmInsp').contains(document.activeElement)) renderInsp(); }
-    if (!$('#hmList').contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') renderList();
+    const typingNew = $$('#hmList [data-new], #hmList #hmTName').some(i => i.value);
+    if (!typingNew && (!$('#hmList').contains(document.activeElement) || document.activeElement.tagName === 'BUTTON')) renderList();
   }
 
   const newTables = () => sh ? sh.doc.tables.filter(t => !t.tid) : [];
@@ -434,8 +432,10 @@
   };
   window.hallSheetAssign = async (gk, tableId) => {
     if (!sh) return false;
-    const row = sh.doc.tables.find(t => t.tid === String(tableId)), g = sh.doc.guests.find(x => x.k === gk);
-    if (!row || !g) return false;
+    const g = sh.doc.guests.find(x => x.k === gk), t = tables.find(x => String(x.id) === String(tableId));
+    let row = sh.doc.tables.find(x => x.tid === String(tableId));
+    if (!g || (!row && !t)) return false;
+    if (!row) { row = { k: HALL.newKey(), tid: String(t.id), name: tlabel(t).slice(0, 40), seats: +t.seats || 8 }; sh.doc.tables.push(row); }
     g.t = row.k; await saveSheet(); return true;
   };
   window.hallSheetStats = () => {
@@ -445,34 +445,72 @@
     const n = l => l.reduce((a, x) => a + 1 + x.plus, 0);
     return { on: true, total: n(g), unseated: n(g.filter(x => !known.has(x.t))) };
   };
+  /* ---------- the celebrant's form as it looks in this tab: only the tables that were filled or added ---------- */
+  const TICKET = () => (typeof TICKET_PAGE === 'string' ? TICKET_PAGE : 'https://hannas04.github.io/ticket-RSVP/');
+  const people = l => l.reduce((a, g) => a + 1 + (+g.plus || 0), 0);
+  const named = () => sh.doc.guests.filter(g => g.name.trim());
+  const rowSeats = t => t.seats;                                   /* seats left for her names after table cards */
+  const passOf = g => (typeof R !== 'undefined' ? R : []).find(r => r.source === 'batch' && r.batch_label === RULE.passLabel(g.k)) || null;
+  const atTable = t => (t.tid ? (counts()[t.tid] || 0) - (cardPeople()[t.tid] || 0) : people(named().filter(g => g.t === t.k)));
+  const isComplete = t => !!t.tid && atTable(t) === rowSeats(t);
+
+  /* why a guest of this size cannot go in (empty text = fine). table may be null for "no table" */
+  function blocked(table, size, moving) {
+    if (table && atTable(table) + size > rowSeats(table)) return table.name + ' has only ' + Math.max(0, rowSeats(table) - atTable(table)) + ' seat(s) left.';
+    if (!moving && RULE.total() && RULE.headcount(named()) + size > RULE.total()) return 'That would pass the total of ' + RULE.total() + ' guests.';
+    return '';
+  }
+
+  function guestRow(t, g, options) {
+    const p = passOf(g), size = 1 + g.plus;
+    let pass = '';
+    if (t.k) {
+      if (p && (+p.plus_ones || 0) !== g.plus) pass = `<button class="btn btn-line btn-sm" type="button" data-hm="remake:${E(g.k)}">Number changed: make new pass</button>`;
+      else if (!g.phone.trim()) pass = '<small class="muted">Add a phone number to send the pass</small>';
+      else if (!p && !isComplete(t)) pass = '<small class="muted">Pass unlocks when the table is complete</small>';
+      else pass = `<button class="btn btn-acc btn-sm" type="button" data-hm="pass:${E(g.k)}">${p ? 'Send pass again' : 'Send QR pass'}</button>`;
+    }
+    return `<div class="hm-g1" style="grid-template-columns:1fr 110px 30px">
+      <span><b>${E(g.name)}</b>${size > 1 ? ' <b>+' + g.plus + '</b>' : ''}${g.note ? '<small>' + E(g.note) + '</small>' : ''}</span>
+      <select class="in" data-move="${E(g.k)}" aria-label="Move ${E(g.name)}">${options(g)}</select>
+      <button class="btn btn-line btn-sm" type="button" data-hm="rmg:${E(g.k)}" aria-label="Remove ${E(g.name)}">&times;</button>
+      <input class="in" data-phone="${E(g.k)}" type="tel" maxlength="20" value="${E(g.phone)}" placeholder="Phone number" aria-label="Phone of ${E(g.name)}" style="grid-column:1/-1">
+      <span style="grid-column:1/-1">${pass}</span></div>`;
+  }
+
   function renderList() {
     const box = $('#hmList'), note = $('#hmNew');
     if (!sheetOn()) {
       note.innerHTML = '';
-      box.innerHTML = `<h3>Celebrant's guest list (optional)</h3><p class="muted">Only needed if the celebrant wants a form to type her own guests, table by table. Guests with table gate passes are not listed here.</p>
+      box.innerHTML = `<h3>Celebrant's guest list (optional)</h3><p class="muted">Only needed if the celebrant wants a form to type her own guests, table by table.</p>
         <div class="hm-act" style="margin-top:8px"><button class="btn btn-line btn-sm" type="button" data-hm="sheeton">Turn on the celebrant's guest list</button></div>`;
       return;
     }
     const fresh = newTables();
-    note.innerHTML = fresh.length ? `<div class="hm-note"><span>The celebrant added <b>${fresh.length}</b> new table${fresh.length > 1 ? 's' : ''}.</span><button class="btn btn-acc btn-sm" type="button" data-hm="mktables">Put on my map</button></div>` : '';
-    const title = `<h3>Celebrant's guest list</h3><p class="muted">Send her the link. She types everyone who is coming, table by table, like a spreadsheet. It shows here and on your map, and you arrange them.</p>`;
+    note.innerHTML = fresh.length ? `<div class="hm-note"><span><b>${fresh.length}</b> new table${fresh.length > 1 ? 's' : ''} on the form.</span><button class="btn btn-acc btn-sm" type="button" data-hm="mktables">Put on my map</button></div>` : '';
+    const title = `<h3>Celebrant's guest list</h3>`;
     if (!sh) { box.innerHTML = title + `<p style="margin-top:8px;font-weight:600">${E(sheetErr || 'Loading...')}</p><button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>`; return; }
-    const cardsAt = cardPeople(), done = tables.filter(t => (+t.seats || 0) > 0 && (cardsAt[String(t.id)] || 0) >= (+t.seats || 0));
-    const passTotal = Object.values(cardsAt).reduce((s, n) => s + n, 0);
-    const doneHtml = `<div class="hm-note" style="margin-top:10px"><span><b>${passTotal}</b> guests already have table gate passes. ${done.length ? '<b>' + done.length + '</b> table' + (done.length > 1 ? 's are' : ' is') + ' complete: ' + E(done.map(t => tlabel(t) + ' (' + (cardsAt[String(t.id)]) + '/' + t.seats + ')').join(', ')) + '. No more guests can be added there.' : 'No table is complete yet.'}</span></div>`;
-    const G = sh.doc.guests.filter(g => g.name.trim()), total = G.reduce((a, g) => a + 1 + g.plus, 0);
-    const known = new Set(sh.doc.tables.map(t => t.k));
+    const G = named(), known = new Set(sh.doc.tables.map(t => t.k));
+    const shown = sh.doc.tables.filter(t => !String(t.k).startsWith('t_') || G.some(g => g.t === t.k));
     const options = g => sh.doc.tables.map(t => `<option value="${E(t.k)}"${g.t === t.k ? ' selected' : ''}>${E(t.name)}</option>`).join('') + `<option value=""${known.has(g.t) ? '' : ' selected'}>No table</option>`;
     const card = (t, list) => {
-      const n = list.reduce((a, g) => a + 1 + g.plus, 0);
-      return `<div class="hm-card"><h4><span>${E(t.name)}</span><small class="${t.k && n > t.seats ? 'hm-over' : 'muted'}">${t.k ? n + ' of ' + t.seats : n}</small></h4>
-        ${t.k && !t.tid ? '<p class="muted">New table, not on your map yet.</p>' : ''}
-        ${list.map(g => `<div class="hm-g1"><span>${E(g.name)}${g.plus ? ' <b>+' + g.plus + '</b>' : ''}<small>${E([g.phone, g.note].filter(Boolean).join(' · '))}</small></span><select class="in" data-move="${E(g.k)}" aria-label="Move ${E(g.name)}">${options(g)}</select><button class="btn btn-line btn-sm" type="button" data-hm="rmg:${E(g.k)}" aria-label="Remove ${E(g.name)}">&times;</button></div>`).join('')}
-        <input class="in" data-addg="${E(t.k)}" maxlength="60" placeholder="Add a name and press Enter" style="width:100%;margin-top:8px"></div>`;
+      const n = t.k ? atTable(t) : people(list), over = t.k && n > rowSeats(t), done = t.k && isComplete(t);
+      const badge = !t.k ? String(n) : n + ' of ' + rowSeats(t) + (done ? ' ✓ Complete' : over ? ' — too many' : '');
+      return `<div class="hm-card"><h4><span>${E(t.name)}${t.k ? ` <button type="button" class="btn btn-line btn-sm" data-hm="rename:${E(t.k)}">Rename</button>` : ''}</span><small class="${over ? 'hm-over' : 'muted'}">${badge}</small></h4>
+        ${list.map(g => guestRow(t, g, options)).join('')}
+        ${t.k && n < rowSeats(t) ? `<div data-addrow="${E(t.k)}" style="display:grid;gap:6px;margin-top:8px">
+          <input class="in" data-new="name" maxlength="60" placeholder="Guest name">
+          <div style="display:grid;grid-template-columns:1fr 90px;gap:6px"><input class="in" data-new="phone" type="tel" maxlength="20" placeholder="Phone (optional)">
+          <input class="in" data-new="plus" type="number" min="0" max="9" placeholder="+ extra" aria-label="Extra people"></div>
+          <button class="btn btn-line btn-sm" type="button" data-hm="addg:${E(t.k)}">Add guest</button></div>` : ''}</div>`;
     };
     const loose = G.filter(g => !known.has(g.t));
-    box.innerHTML = title + `<p class="muted hq-link" style="margin-top:8px">${E(sheetUrl())}</p>` + doneHtml + `
-      <div class="hm-act" style="margin-top:8px"><button class="btn btn-acc btn-sm" type="button" data-hm="wa">Send on WhatsApp</button>
+    const per = RULE.per(), tot = RULE.total(), need = RULE.needed(), head = RULE.headcount(G);
+    const sum = `<div class="hm-note" style="margin-top:10px"><span>${per && tot
+      ? `<b>${head}</b> of <b>${tot}</b> guests listed · <b>${per}</b> seats at each table · <b>${tables.length}</b> of <b>${need}</b> tables made${head > tot ? ' · <span class="hm-over">over the total by ' + (head - tot) + '</span>' : ''}`
+      : 'No table rule yet. Set the total guests and seats per table on <b>Overview</b>.'}</span></div>`;
+    box.innerHTML = title + sum + `<p class="muted hq-link" style="margin-top:8px">${E(sheetUrl())}</p>
+      <div class="hm-act" style="margin-top:8px"><button class="btn btn-acc btn-sm" type="button" data-hm="wa">Send form on WhatsApp</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="copylist">Copy link</button>
         <a class="btn btn-line btn-sm" target="_blank" rel="noopener noreferrer" href="${E(sheetUrl())}">Open the sheet</a>
         <button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>
@@ -480,15 +518,96 @@
         <button class="btn btn-line btn-sm" type="button" data-hm="newlink">New link</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="sheetoff">Turn off</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="listcsv">Download Excel (CSV)</button></div>
-      <p style="margin-top:10px;font-weight:600">${total} people on her list${loose.length ? ', ' + loose.length + ' not on a table' : ''}.${sh.open ? '' : ' Editing is closed.'}</p>
-      <p class="muted">Anyone who has the link can see and change the names and phone numbers, so send it only to the celebrant.</p>
-      <div class="hm-sheets">${sh.doc.tables.map(t => card(t, G.filter(g => g.t === t.k))).join('')}${loose.length || !sh.doc.tables.length ? card({ k: '', name: 'No table yet', seats: 0 }, loose) : ''}</div>`;
+      <p style="margin-top:10px;font-weight:600">${people(G)} people on the form${loose.length ? ', ' + people(loose) + ' not on a table' : ''}.${sh.open ? '' : ' Editing is closed.'}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><input class="in" id="hmTName" maxlength="40" placeholder="New table name" style="max-width:260px">
+        <button class="btn btn-acc btn-sm" type="button" data-hm="addtable">Add table</button></div>
+      <div class="hm-sheets">${shown.map(t => card(t, G.filter(g => g.t === t.k))).join('')}${loose.length ? card({ k: '', name: 'No table yet', seats: 0 }, loose) : ''}</div>
+      ${shown.length || loose.length ? '' : '<p class="muted" style="margin-top:10px">Nothing filled in yet.</p>'}`;
+  }
+
+  /* ---------- table names, guests and gate passes ---------- */
+  async function addTable() {
+    const name = $('#hmTName').value.trim().slice(0, 40); if (!name) return say('Type a table name first.');
+    const listed = sh.doc.tables.find(t => low(t.name) === low(name));
+    const t = tables.find(x => low(tlabel(x)) === low(name));
+    if (listed && !String(listed.k).startsWith('t_')) return say('That table is already on the form.');
+    if (!t && RULE.needed() && tables.length + newTables().length >= RULE.needed()) return say('You already have all ' + RULE.needed() + ' tables for ' + RULE.total() + ' guests.');
+    const cardsAt = t ? (cardPeople()[String(t.id)] || 0) : 0, seats = t ? (+t.seats || 8) - cardsAt : (RULE.per() || 10);
+    if (seats <= 0) return say(name + ' is already full with table gate passes.');
+    if (listed) sh.doc.tables = sh.doc.tables.filter(x => x !== listed);
+    const row = { k: HALL.newKey(), tid: t ? String(t.id) : '', name, seats };
+    if (listed) sh.doc.guests.forEach(g => { if (g.t === listed.k) g.t = row.k; });
+    sh.doc.tables.push(row);
+    $('#hmTName').value = ''; document.activeElement.blur(); renderList(); await saveSheet();
+  }
+  async function renameTable(k) {
+    const row = sh.doc.tables.find(t => t.k === k); if (!row) return;
+    const name = (window.prompt('Table name:', row.name) || '').trim().slice(0, 40); if (!name || name === row.name) return;
+    if (tables.some(t => String(t.id) !== row.tid && low(tlabel(t)) === low(name))) return say('Another table already has that name.');
+    const t = tables.find(x => String(x.id) === row.tid), e = evo();
+    if (t) {
+      const { error } = await sb.rpc('seating_save_table', { p_event: e.id, p_id: t.id, p_name: name, p_seats: +t.seats, p_side: t.side || '', p_shape: t.shape || 'round' });
+      if (error) return say(error.message);
+      t.name = name;
+    }
+    row.name = name; syncTables(); renderAll(); await saveSheet();
+  }
+  function addGuest(k) {
+    const wrap = $$('[data-addrow]').find(x => x.dataset.addrow === k), row = sh.doc.tables.find(t => t.k === k); if (!wrap || !row) return;
+    const val = n => $('[data-new="' + n + '"]', wrap).value.trim();
+    const name = val('name').slice(0, 60), plus = Math.max(0, Math.min(9, Math.floor(+val('plus')) || 0));
+    if (!name) return say('Type the guest name.');
+    const why = blocked(row, 1 + plus); if (why) return say(why);
+    sh.doc.guests.push({ k: HALL.newKey(), t: k, name, phone: val('phone').slice(0, 20), plus, note: '' });
+    document.activeElement.blur(); renderList(); renderCanvas(); renderTables(); renderInsp(); saveSheet();
+  }
+  async function removePass(g) {
+    const p = passOf(g); if (!p) return true;
+    const { data, error } = await sb.from('rsvps').delete().eq('id', p.id).select('id');
+    if (error || !data || !data.length) { say('Could not cancel the old pass' + (error ? ': ' + error.message : '.')); return false; }
+    R = R.filter(r => r.id !== p.id); return true;
+  }
+  let passBusy = false;
+  async function sendPass(gk) {
+    const e = evo(), g = sh.doc.guests.find(x => x.k === gk); if (!e || !g || passBusy) return;
+    const row = sh.doc.tables.find(t => t.k === g.t);
+    let p = passOf(g);
+    if (!p && (!row || !isComplete(row))) return say('Fill the table first.');
+    if (1 + g.plus > 10) return say('One pass can admit at most 10 people.');
+    let n = g.phone.replace(/\D/g, ''); if (n.startsWith('00')) n = n.slice(2); if (n.startsWith('0')) n = '234' + n.slice(1);
+    if (n.length < 10) return say('Check the phone number.');
+    const w = window.open('', '_blank');                 /* opened while the tap still counts, so it is not blocked */
+    if (!w) return say('Your browser blocked the WhatsApp window. Allow pop-ups and try again.');
+    passBusy = true;
+    try {
+      const label = RULE.passLabel(g.k);
+      const find = async () => { const r = await sb.from('rsvps').select('*').eq('event_id', e.id).eq('batch_label', label); if (r.error) throw new Error(r.error.message); return r.data[0]; };
+      if (!p) p = await find();
+      if (!p) {
+        const made = await sb.rpc('create_card_batch', { p_event: e.id, p_count: 1, p_admits: 1 + g.plus, p_label: label });
+        if (made.error) throw new Error(made.error.message);
+        p = await find();
+        if (!p) throw new Error('The pass could not be found after creating it.');
+      }
+      const a = await sb.rpc('seat_assign', { p_event: e.id, p_rows: [{ id: p.id, table_id: row ? row.tid : p.table_id }] });
+      if (a.error) throw new Error(a.error.message);
+      const c = await sb.rpc('card_set_name', { p_event: e.id, p_id: String(p.id), p_name: g.name });
+      if (c.error) throw new Error(c.error.message);
+      const text = 'Hello ' + g.name.split(' ')[0] + ', here is your gate pass for ' + e.title + (row ? ' (' + row.name + ')' : '') +
+        '. It admits ' + (1 + g.plus) + '. Show the QR code at the entrance:\n' + TICKET() + '?c=' + p.ticket_code;
+      w.opener = null; w.location = 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
+      if (typeof window.load === 'function') await window.load(true);
+      renderList();
+    } catch (x) { w.close(); say('Could not make the pass: ' + (x.message || x)); }
+    finally { passBusy = false; }
   }
 
   async function makeTables() {
     const e = evo(); if (!e || !sh) return;
     msg('Creating the new tables...');
     for (const row of newTables()) {
+      if (RULE.needed() && tables.length >= RULE.needed()) { msg('Not created: ' + RULE.total() + ' guests need only ' + RULE.needed() + ' tables. Raise the total on Overview if more are coming.'); break; }
+      if (RULE.per()) row.seats = RULE.per();
       const had = new Set(tables.map(t => String(t.id)));
       const r1 = await sb.rpc('seating_save_table', { p_event: e.id, p_id: null, p_name: row.name, p_seats: row.seats, p_side: '', p_shape: 'round' });
       if (r1.error) { msg(r1.error.message); break; }
@@ -532,25 +651,38 @@
     }
     if (a === 'listcsv') return csvFile('guest-list-' + e.slug + '.csv', [['Table', 'Name', 'Phone', 'Extra people', 'Note']].concat(sh.doc.guests.filter(g => g.name.trim()).map(g => [(sh.doc.tables.find(t => t.k === g.t) || {}).name || '', g.name, g.phone, g.plus, g.note])));
     if (a === 'mktables') return makeTables();
+    if (a === 'addtable') return addTable();
+    if (a === 'rename') return renameTable(arg);
+    if (a === 'addg') return addGuest(arg);
+    if (a === 'pass') return sendPass(arg);
+    if (a === 'remake') { const g = sh.doc.guests.find(x => x.k === arg); if (g && confirm('Cancel the old pass and send a new one? The old QR will stop working.') && await removePass(g)) { renderList(); } return; }
     if (a === 'rmg') {
       const g = sh.doc.guests.find(x => x.k === arg); if (!g || !confirm('Remove ' + g.name + ' from the list?')) return;
+      if (!(await removePass(g))) return;
       sh.doc.guests = sh.doc.guests.filter(x => x !== g); renderList(); return saveSheet();
     }
   }
   sec.addEventListener('change', e => {
     const k = e.target.dataset.move; if (!k || !sh) return;
     const g = sh.doc.guests.find(x => x.k === k); if (!g) return;
+    const to = sh.doc.tables.find(t => t.k === e.target.value), why = to && to.k !== g.t ? blocked(to, 1 + g.plus, true) : '';
+    if (why) { e.target.value = g.t; e.target.blur(); renderList(); return say(why); }
+    const pass = passOf(g);
+    if (pass && to && to.tid) sb.rpc('seat_assign', { p_event: evo().id, p_rows: [{ id: pass.id, table_id: to.tid }] }).then(r => { if (r.error) say(r.error.message); else pass.table_id = to.tid; });
     g.t = e.target.value; e.target.blur(); renderList(); renderCanvas(); renderTables(); renderInsp(); saveSheet();
   });
-  sec.addEventListener('keydown', async e => {
-    const t = e.target.dataset.addg;
-    if (t === undefined || e.key !== 'Enter' || !sh || !e.target.value.trim()) return;
-    e.preventDefault();
-    sh.doc.guests.push({ k: HALL.newKey(), t, name: e.target.value.trim().slice(0, 60), phone: '', plus: 0, note: '' });
-    e.target.blur(); renderList(); renderCanvas(); renderTables(); renderInsp();
-    const again = $$('[data-addg]').find(i => i.dataset.addg === t); if (again) again.focus();
-    saveSheet();
+  sec.addEventListener('change', e => {
+    const k = e.target.dataset.phone; if (!k || !sh) return;
+    const g = sh.doc.guests.find(x => x.k === k); if (!g) return;
+    g.phone = e.target.value.trim().slice(0, 20); e.target.blur(); renderList(); saveSheet();
   });
+  sec.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !sh) return;
+    if (e.target.id === 'hmTName') { e.preventDefault(); return addTable(); }
+    const wrap = e.target.closest('[data-addrow]');
+    if (wrap) { e.preventDefault(); addGuest(wrap.dataset.addrow); }
+  });
+  document.addEventListener('rulechange', () => { if (!sec.hidden && L && !$('#hmList').contains(document.activeElement)) renderList(); });
 
   /* ---------- clicks ---------- */
   sec.addEventListener('click', e => {
@@ -566,7 +698,7 @@
     if (a === 'save') return save();
     if (a === 'reload') { if (dirty && !confirm('Throw away your unsaved changes?')) return; return loadHall(); }
     if (a === 'tolist') return $('#hmList').scrollIntoView({ behavior: 'smooth' });
-    if (['refreshlist', 'wa', 'copylist', 'lock', 'newlink', 'listcsv', 'mktables', 'rmg'].includes(a)) return listAction(a, arg);
+    if (['refreshlist', 'wa', 'copylist', 'lock', 'newlink', 'listcsv', 'mktables', 'rmg', 'addtable', 'rename', 'addg', 'pass', 'remake'].includes(a)) return listAction(a, arg);
     if (!L) return;
     const it = cur();
     if (a === 'undo') {

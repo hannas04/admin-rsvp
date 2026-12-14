@@ -11,14 +11,14 @@
   const box = document.createElement('div');
   box.className = 'box'; box.style.marginBottom = '22px';
   cards ? cards.after(box) : ov.appendChild(box);
-  let sheetPeople = 0, sheetNames = new Set(), seatsTotal = 0, busy = false;
+  let sheetPeople = 0, sheetNames = new Set(), seatsTotal = 0, tablesList = [], busy = false;
 
   async function pull() {
     const ev = evo(); if (!ev || busy || (typeof OFFLINE !== 'undefined' && OFFLINE)) return;
     busy = true;
     try {
       const s = await sb.rpc('seating_load', { p_event: ev.id });
-      if (!s.error && s.data) seatsTotal = (s.data.tables || []).reduce((a, t) => a + (+t.seats || 0), 0);
+      if (!s.error && s.data) { tablesList = s.data.tables || []; seatsTotal = tablesList.reduce((a, t) => a + (+t.seats || 0), 0); }
       sheetPeople = 0; sheetNames = new Set();
       if (ls('hall-sheet-on-v1-' + ev.id) === 'yes') {
         const r = await sb.rpc('sheet_admin_get', { p_event: ev.id });
@@ -34,30 +34,50 @@
   function paint() {
     const ev = evo(); if (!ev) { box.innerHTML = ''; return; }
     const all = (typeof R !== 'undefined' && Array.isArray(R) ? R : []).filter(r => r.status === 'attending');
-    const rsvp = all.filter(r => r.source !== 'batch'), pass = all.filter(r => r.source === 'batch');
+    const rsvp = all.filter(r => r.source !== 'batch'), pass = all.filter(r => r.source === 'batch' && !RULE.isFormPass(r));
     const pr = rsvp.reduce((s, g) => s + party(g), 0), pc = pass.reduce((s, g) => s + party(g), 0);
     const rn = new Set(rsvp.map(g => low(g.name)));
     let pl = 0;
     if (ls('hall-sheet-on-v1-' + ev.id) === 'yes') pl = sheetPeople - [...sheetNames].filter(n => rn.has(n)).length;
     pl = Math.max(0, pl);
-    const total = pr + pc + pl, key = 'party-size-v1-' + ev.id, target = +ls(key) || 0;
+    const total = pr + pc + pl, target = RULE.total(), per = RULE.per(), need = RULE.needed();
+    const odd = per ? tablesList.filter(t => +t.seats !== per) : [];
     const left = target ? target - total : null;
     const row = (name, n, note) => `<tr><td><b>${name}</b></td><td>${n}</td><td class="muted">${note}</td></tr>`;
     box.innerHTML = `<h3>Guests: party size and where they come from</h3>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:14px">
-        <label class="muted">Expected party size (e.g. 100, 200, 300)<input class="in" id="otTarget" type="number" min="0" max="5000" value="${target || ''}" placeholder="Type a number" style="width:200px;margin-top:4px"></label>
+        <label class="muted">Total guests coming (e.g. 100, 200, 300)<input class="in" id="otTarget" type="number" min="0" max="5000" value="${target || ''}" placeholder="Total guests" style="width:200px;margin-top:4px"></label>
+        <label class="muted">Seats at each table<input class="in" id="otPer" type="number" min="1" max="60" value="${per || ''}" placeholder="e.g. 10" style="width:160px;margin-top:4px"></label>
+        <button class="btn btn-acc" id="otSave" type="button">Save rule</button>
         <div class="c hl" style="min-width:150px"><small>Total guests</small><b>${total}</b><span>all categories</span></div>
         <div class="c" style="min-width:150px"><small>${left === null ? 'Remaining' : left >= 0 ? 'Still to come' : 'Over by'}</small><b style="color:${left !== null && left < 0 ? 'var(--bad)' : 'inherit'}">${left === null ? '-' : Math.abs(left)}</b><span>${left === null ? 'set a party size' : 'of ' + target}</span></div>
         <div class="c" style="min-width:150px"><small>Seats available</small><b>${seatsTotal}</b><span>${seatsTotal - total >= 0 ? (seatsTotal - total) + ' free' : 'short by ' + (total - seatsTotal)}</span></div></div>
+      <p style="margin-bottom:12px;font-weight:600">${need ? target + ' guests \u00f7 ' + per + ' seats = <b>' + need + ' tables</b> for the whole event. ' + tablesList.length + ' made so far' + (tablesList.length < need ? ', ' + (need - tablesList.length) + ' still to make.' : tablesList.length > need ? ', ' + (tablesList.length - need) + ' too many.' : '.') : 'Type both numbers and press Save rule to see how many tables you need.'}
+        ${need && !RULE.synced() ? '<br><span style="color:var(--warn)">The rule is saved on this device only. Set it on any other device you use.</span>' : ''}</p>
+      ${odd.length ? '<p style="margin-bottom:12px"><span style="color:var(--warn);font-weight:600">' + odd.length + ' table' + (odd.length > 1 ? 's do' : ' does') + ' not have ' + per + ' seats.</span> <button class="btn btn-line btn-sm" type="button" id="otFix">Make every table ' + per + ' seats</button></p>' : ''}
       <div class="tw"><table style="min-width:0"><thead><tr><th>Source</th><th>Guests</th><th>Detail</th></tr></thead><tbody>
         ${row('RSVP guests', pr, rsvp.length + ' passes (with plus-ones)')}
         ${row('Table gate passes', pc, pass.length + ' cards')}
         ${row('Celebrant\'s guest list', pl, ls('hall-sheet-on-v1-' + ev.id) === 'yes' ? 'typed by the celebrant' : 'switched off')}
         <tr><td><b>Total</b></td><td><b>${total}</b></td><td class="muted">${target ? Math.round(total / target * 100) + '% of ' + target : ''}</td></tr></tbody></table></div>
       <p class="muted" style="margin-top:8px">Declined guests are not counted. A name on both the RSVP list and the celebrant's list is counted once.</p>`;
-    const inp = $('#otTarget', box);
-    inp.onchange = () => { try { localStorage.setItem(key, String(Math.max(0, Math.floor(+inp.value) || 0))); } catch (e) { /* blocked */ } paint(); };
+    $('#otSave', box).onclick = async () => { await RULE.save($('#otTarget', box).value, $('#otPer', box).value); paint(); };
+    const fix = $('#otFix', box); if (fix) fix.onclick = () => resize(odd, per);
   }
+  /* bring existing tables into line with the rule; a table holding more people than that is left alone */
+  async function resize(list, per) {
+    const ev = evo(); if (!ev || busy) return;
+    const at = {};
+    (typeof R !== 'undefined' ? R : []).forEach(g => { if (g.table_id && g.status === 'attending' && !RULE.isFormPass(g)) at[String(g.table_id)] = (at[String(g.table_id)] || 0) + party(g); });
+    const ok = list.filter(t => (at[String(t.id)] || 0) <= per), full = list.length - ok.length;
+    if (!confirm('Set ' + ok.length + ' table(s) to ' + per + ' seats?' + (full ? '\n' + full + ' table(s) already hold more than ' + per + ' people. Move some guests first.' : ''))) return;
+    for (const t of ok) {
+      const { error } = await sb.rpc('seating_save_table', { p_event: ev.id, p_id: t.id, p_name: t.name || '', p_seats: per, p_side: t.side || '', p_shape: t.shape || 'round' });
+      if (error) { if (typeof toast === 'function') toast(error.message); break; }
+    }
+    pull();
+  }
+  document.addEventListener('rulechange', paint);
 
   if (typeof window.render === 'function') {
     const base = window.render;

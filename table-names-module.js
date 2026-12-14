@@ -62,7 +62,7 @@
     if (document.activeElement !== $('#tnGL')) $('#tnGL').value = set.groom_label;
     if (document.activeElement !== $('#tnBL')) $('#tnBL').value = set.bride_label;
     const all = (typeof R !== 'undefined' && Array.isArray(R) ? R : []).filter(r => r.status === 'attending');
-    const rsvp = all.filter(r => r.source !== 'batch'), cards = all.filter(r => r.source === 'batch');
+    const rsvp = all.filter(r => r.source !== 'batch'), cards = all.filter(r => r.source === 'batch' && !RULE.isFormPass(r));
     const pr = rsvp.reduce((s, g) => s + party(g), 0), pc = cards.reduce((s, g) => s + party(g), 0);
     const seats = tables.reduce((s, t) => s + (+t.seats || 0), 0), total = pr + pc, diff = seats - total;
     $('#tnTot').innerHTML = `<h3>Totals (RSVP + printed cards)</h3><div class="cards" style="margin:0">
@@ -83,15 +83,17 @@
     const tg = target(), left = tg - seats;
     let fx = '<h3>3. Create exactly the tables you still need</h3>';
     if (!tg) fx += '<p class="muted">First type the expected party size on the Overview tab (for example 200). Then this box shows how many tables are still needed, and creates only those.</p>';
+    else if (RULE.needed()) { const more = RULE.needed() - tables.length; fx += more > 0 ? `<p><b>${tg}</b> guests at <b>${RULE.per()}</b> seats each = <b>${RULE.needed()}</b> tables. You have ${tables.length}.</p><button class="btn btn-acc" id="tnFill" type="button" style="margin-top:10px">Create ${more} more table${more === 1 ? '' : 's'}</button>` : `<p style="color:var(--ok);font-weight:600">\u2713 You have all ${RULE.needed()} tables of ${RULE.per()} seats.</p>`; }
     else if (left <= 0) fx += `<p style="color:var(--ok);font-weight:600">\u2713 ${tables.length} tables give ${seats} seats for a party of ${tg}. No more tables needed.</p>` + (left < 0 ? `<p style="color:var(--warn)">${-left} seats more than the party. Delete tables with the list on the right.</p>` : '');
     else {
-      const per = Math.max(1, Math.min(60, fillPer)), full = Math.floor(left / per), rem = left % per;
+      const per = RULE.per() || Math.max(1, Math.min(60, fillPer)), full = Math.floor(left / per), rem = left % per;
       fx += `<p>Party size <b>${tg}</b> \u00b7 seats so far <b>${seats}</b> \u00b7 still needed <b>${left}</b> seats.</p>
         <label class="muted">Seats per table<input class="in" id="tnPer" type="number" min="1" max="60" value="${per}" style="width:120px;margin-top:4px"></label>
         <p style="margin:10px 0;font-weight:600">This will create <b>${full}</b> table${full === 1 ? '' : 's'} of ${per} seats${rem ? ' and 1 table of ' + rem + ' seats' : ''} = exactly ${left} seats.</p>
         <button class="btn btn-acc" id="tnFill" type="button">Create these tables</button>`;
     }
     $('#tnFix').innerHTML = fx;
+    const sn = $('#tnSeats'); if (RULE.per()) sn.value = RULE.per(); sn.readOnly = !!RULE.per();
     boxes();
   }
 
@@ -120,11 +122,12 @@
   $('#tnFix').addEventListener('click', async e => {
     if (!e.target.closest('#tnFill') || busy) return;
     const ev = evo(), tg = target(), seats = tables.reduce((s, t) => s + (+t.seats || 0), 0), left = tg - seats;
-    if (!ev || left <= 0) return;
+    const more = RULE.needed() ? RULE.needed() - tables.length : 0;
+    if (!ev || (RULE.needed() ? more <= 0 : left <= 0)) return;
     const per = Math.max(1, Math.min(60, fillPer)), plan = [];
-    for (let k = 0; k < Math.floor(left / per); k++) plan.push(per);
-    if (left % per) plan.push(left % per);
-    if (!confirm('Create ' + plan.length + ' tables (' + left + ' seats) for "' + ev.title + '"?')) return;
+    if (more) for (let k = 0; k < more; k++) plan.push(RULE.per());
+    else { for (let k = 0; k < Math.floor(left / per); k++) plan.push(per); if (left % per) plan.push(left % per); }
+    if (!confirm('Create ' + plan.length + ' tables (' + plan.reduce((a, b) => a + b, 0) + ' seats) for "' + ev.title + '"?')) return;
     busy = true; let n = 0, bad = '';
     for (const s of plan) {
       msg('Creating ' + (n + 1) + ' of ' + plan.length + '...');
@@ -158,7 +161,7 @@
   });
   $('#tnAdd').onclick = async () => {
     const ev = evo(); if (!ev || busy) return;
-    const dflt = Math.max(1, Math.min(60, +$('#tnSeats').value || 10));
+    const dflt = RULE.per() || Math.max(1, Math.min(60, +$('#tnSeats').value || 10));
     const groups = set.wedding ? [['groom', ($('#tnG') || {}).value], ['bride', ($('#tnB') || {}).value]] : [['', ($('#tnA') || {}).value]];
     const have = new Set(tables.map(t => tl(t).trim().toLowerCase()));
     const jobs = [];
@@ -166,11 +169,14 @@
       const m = line.trim().match(/^(.*?)(?:\s*,\s*(\d{1,2}))?$/); if (!m || !m[1]) return;
       const name = m[1].trim().slice(0, 40), key = name.toLowerCase();
       if (have.has(key)) return jobs.push({ skip: name });
-      have.add(key); jobs.push({ name, seats: Math.max(1, Math.min(60, +m[2] || dflt)), side: sd });
+      have.add(key); jobs.push({ name, seats: RULE.per() || Math.max(1, Math.min(60, +m[2] || dflt)), side: sd });
     }));
     const todo = jobs.filter(j => !j.skip); if (!todo.length) return msg(jobs.length ? 'All of those names already exist.' : 'Type at least one table name.');
     const tg = target();
-    if (tg) {
+    if (RULE.needed()) {
+      const room = Math.max(0, RULE.needed() - tables.length);
+      if (todo.length > room) return msg('Not added: ' + RULE.total() + ' guests need ' + RULE.needed() + ' tables, so only ' + room + ' more can be added.');
+    } else if (tg) {
       const have2 = tables.reduce((s, t) => s + (+t.seats || 0), 0), add2 = todo.reduce((s, j) => s + j.seats, 0);
       if (have2 + add2 > tg) return msg('Not added: these tables give ' + (have2 + add2) + ' seats but the party is ' + tg + '. Only ' + Math.max(0, tg - have2) + ' more seats are needed. Remove a name or lower the seats.');
     }
@@ -187,6 +193,7 @@
     await load();
     msg('Added ' + n + ' table' + (n === 1 ? '' : 's') + (jobs.length - todo.length ? ', skipped ' + (jobs.length - todo.length) + ' existing' : '') + (bad ? '. Stopped: ' + bad : '.'));
   };
+  document.addEventListener('rulechange', () => { if (!sec.hidden) paint(); });
   const evSel = document.getElementById('evSel'); if (evSel) evSel.addEventListener('change', () => { tables = []; if (!sec.hidden) load(); });
   setInterval(() => { if (!sec.hidden && !document.hidden && !busy && !/INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || '')) paint(); }, 5000);
 })();

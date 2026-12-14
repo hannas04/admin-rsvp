@@ -1,0 +1,60 @@
+/* table-rule.js : ONE rule for the whole event: total guests + seats at each table.
+   Set it on Overview. Seating, Table names, Table cards and the celebrant's form (Hall map) all follow it.
+   Load it right AFTER the main <script> and BEFORE every module:
+       <script src="table-rule.js?v=1"></script> */
+(function () {
+  'use strict';
+  const KIND = 'table-rule';
+  const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : '');
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+  const totalKey = id => 'party-size-v1-' + id, perKey = id => 'table-seats-v1-' + id;
+  const low = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const party = g => 1 + (+g.plus_ones || 0);
+  const changed = () => document.dispatchEvent(new CustomEvent('rulechange'));
+  let pulled = '', synced = true;
+
+  const total = () => Math.max(0, Math.floor(+get(totalKey(evId())) || 0));
+  const per = () => Math.max(0, Math.min(60, Math.floor(+get(perKey(evId())) || 0)));   // 0 = no rule yet
+  const needed = () => (total() && per() ? Math.ceil(total() / per()) : 0);             // 0 = no limit
+
+  /* passes made from the celebrant's form are saved as cards with an FM- batch name */
+  const isFormPass = r => !!r && r.source === 'batch' && /^FM-/.test(String(r.batch_label || ''));
+  const passLabel = key => 'FM-' + String(key).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-17);
+
+  /* everyone expected: RSVPs + table cards + the celebrant's names (a name on the RSVP list counts once) */
+  function headcount(formGuests) {
+    const all = (typeof R !== 'undefined' && Array.isArray(R) ? R : []).filter(r => r.status === 'attending' && !isFormPass(r));
+    const rsvpNames = new Set(all.filter(r => r.source !== 'batch').map(r => low(r.name)));
+    return all.reduce((s, g) => s + party(g), 0) +
+      (formGuests || []).filter(g => String(g.name || '').trim() && !rsvpNames.has(low(g.name))).reduce((s, g) => s + 1 + (+g.plus || 0), 0);
+  }
+
+  async function save(t, p) {
+    const id = evId(); if (!id) return false;
+    set(totalKey(id), String(Math.max(0, Math.floor(+t) || 0)));
+    set(perKey(id), String(Math.max(0, Math.min(60, Math.floor(+p) || 0))));
+    changed();
+    try {
+      const { error } = await sb.from('event_invoices').upsert({ event_id: EV.id, kind: KIND, data: { total: total(), per: per() }, updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' });
+      synced = !error;
+    } catch (e) { synced = false; }
+    changed();
+    return synced;
+  }
+  async function pull() {
+    const id = evId(); if (!id || (typeof OFFLINE !== 'undefined' && OFFLINE)) return;
+    try {
+      const { data, error } = await sb.from('event_invoices').select('data').eq('event_id', EV.id).eq('kind', KIND);
+      if (error || evId() !== id) return;
+      const d = data && data[0] && data[0].data; if (!d) return;
+      const before = total() + '|' + per();
+      set(totalKey(id), String(+d.total || 0)); set(perKey(id), String(+d.per || 0));
+      if (before !== total() + '|' + per()) changed();
+    } catch (e) { /* keep the copy on this device */ }
+  }
+  setInterval(() => { const id = evId(); if (id && id !== pulled) { pulled = id; pull(); } }, 1500);
+  setInterval(() => { if (!document.hidden) pull(); }, 45000);
+
+  window.RULE = { total, per, needed, save, pull, isFormPass, passLabel, headcount, synced: () => synced };
+})();
