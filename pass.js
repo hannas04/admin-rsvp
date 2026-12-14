@@ -102,16 +102,26 @@ async function drawDesignPass(r, d) {
   const n = q.getModuleCount();
   const cell = Math.max(2, Math.floor((L.qrW / 100 * W) / (n + 8)));
   const pad = cell * 4, size = cell * n, box = size + pad * 2;
-  const bx = cx - box / 2, by = L.qrY / 100 * H;
+  const codeFontSize = Math.min(8, Math.max(1, Number(L.codeFontSize) || DEFAULT_PASS_LAYOUT.codeFontSize));
+  const nameGap = W * 0.057, codeGap = L.showCode ? W * codeFontSize / 100 * 1.5 : 0;
+  const bx = cx - box / 2;
+  const by = Math.max(0, Math.min(L.qrY / 100 * H, H - box - nameGap - codeGap - W * 0.02));
   x.fillStyle = '#fff';
   x.beginPath(); x.roundRect(bx, by, box, box, Math.round(W * 0.015)); x.fill();
   x.fillStyle = '#000';
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(bx + pad + j * cell, by + pad + i * cell, cell, cell);
 
+  const name = String(r.name || '');
+  const maxW = Math.max(box, Math.min(W * 0.9, 2 * Math.min(cx, W - cx) - W * 0.04));
+  const nameFont = s => `700 ${s}px "Playfair Display", Georgia, serif`;
+  let fs = Math.round(W * 0.042);
+  x.letterSpacing = '0px';
+  while (fs > 14) { x.font = nameFont(fs); if (x.measureText(name).width <= maxW) break; fs -= 2; }
+  T(name, by + box + nameGap, nameFont(fs));
+
   if (L.showCode) {
-    const codeFontSize = Math.min(8, Math.max(1, Number(L.codeFontSize) || DEFAULT_PASS_LAYOUT.codeFontSize));
     const scale = codeFontSize / DEFAULT_PASS_LAYOUT.codeFontSize;
-    T(r.ticket_code, by + box + W * 0.05, `600 ${Math.round(W * codeFontSize / 100)}px Montserrat, sans-serif`, `${6 * scale}px`);
+    T(r.ticket_code, by + box + nameGap + codeGap, `600 ${Math.round(W * codeFontSize / 100)}px Montserrat, sans-serif`, `${6 * scale}px`);
   }
 
   if (d.guide) {                                // optional red outline (dashboard preview only)
@@ -146,17 +156,16 @@ function drawClassicPass(r) {
     if (x.measureText(nm).width < W - 200) break;
     fs -= 2;
   }
-  T(nm, 390, `700 ${fs}px "Playfair Display", Georgia, serif`, '#8f1f4c', '2px');
-
   const q = qrcode(0, 'M'); q.addData(r.ticket_code); q.make();
-  const n = q.getModuleCount(), cell = Math.floor(440 / n), size = cell * n, ox = (W - size) / 2, oy = 510;
+  const n = q.getModuleCount(), cell = Math.floor(440 / n), size = cell * n, ox = (W - size) / 2, oy = 390;
   x.fillStyle = '#fff'; x.fillRect(ox - 28, oy - 28, size + 56, size + 56);
   x.strokeStyle = '#f1c5d6'; x.lineWidth = 2; x.strokeRect(ox - 28, oy - 28, size + 56, size + 56);
   x.fillStyle = '#2a1620';
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (q.isDark(i, j)) x.fillRect(ox + j * cell, oy + i * cell, cell, cell);
 
-  T(r.ticket_code, oy + size + 85, '600 34px Montserrat, sans-serif', '#2a1620', '8px');
-  T('Present this QR code at the gate', oy + size + 135, '500 22px Montserrat, sans-serif', '#d6407a', '2px');
+  T(nm, oy + size + 90, `700 ${fs}px "Playfair Display", Georgia, serif`, '#8f1f4c', '2px');
+  T(r.ticket_code, oy + size + 160, '600 34px Montserrat, sans-serif', '#2a1620', '8px');
+  T('Present this QR code at the gate', oy + size + 215, '500 22px Montserrat, sans-serif', '#d6407a', '2px');
   T(EVENT.planner, H - 115, '500 20px Montserrat, sans-serif', '#6b4a58', '2px');
   return c;
 }

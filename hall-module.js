@@ -450,7 +450,8 @@
   const people = l => l.reduce((a, g) => a + 1 + (+g.plus || 0), 0);
   const named = () => sh.doc.guests.filter(g => g.name.trim());
   const rowSeats = t => t.seats;                                   /* seats left for her names after table cards */
-  const passOf = g => (typeof R !== 'undefined' ? R : []).find(r => r.source === 'batch' && r.batch_label === RULE.passLabel(g.k)) || null;
+  const passesOf = g => (typeof R !== 'undefined' ? R : []).filter(r => r.source === 'batch' && r.batch_label === RULE.passLabel(g.k))
+    .sort((a, b) => (+a.card_no || 0) - (+b.card_no || 0));
   const atTable = t => (t.tid ? (counts()[t.tid] || 0) - (cardPeople()[t.tid] || 0) : people(named().filter(g => g.t === t.k)));
   const isComplete = t => !!t.tid && atTable(t) === rowSeats(t);
 
@@ -462,13 +463,14 @@
   }
 
   function guestRow(t, g, options) {
-    const p = passOf(g), size = 1 + g.plus;
+    const ps = passesOf(g), size = 1 + g.plus;
     let pass = '';
     if (t.k) {
-      if (p && (+p.plus_ones || 0) !== g.plus) pass = `<button class="btn btn-line btn-sm" type="button" data-hm="remake:${E(g.k)}">Number changed: make new pass</button>`;
-      else if (!g.phone.trim()) pass = '<small class="muted">Add a phone number to send the pass</small>';
-      else if (!p && !isComplete(t)) pass = '<small class="muted">Pass unlocks when the table is complete</small>';
-      else pass = `<button class="btn btn-acc btn-sm" type="button" data-hm="pass:${E(g.k)}">${p ? 'Send pass again' : 'Send QR pass'}</button>`;
+      if (ps.length && ps.length !== size) pass = `<button class="btn btn-line btn-sm" type="button" data-hm="remake:${E(g.k)}">Seats changed: make new passes</button>`;
+      else if (!ps.length && !isComplete(t)) pass = '<small class="muted">Passes unlock when the table is complete</small>';
+      else pass = `<button class="btn btn-line btn-sm" type="button" data-hm="dl:${E(g.k)}">Download ${size} pass${size > 1 ? 'es' : ''}</button> ` +
+        (g.phone.trim() ? `<button class="btn btn-acc btn-sm" type="button" data-hm="pass:${E(g.k)}">Send on WhatsApp</button>`
+          : '<small class="muted">Add a phone number to send</small>');
     }
     return `<div class="hm-g1" style="grid-template-columns:1fr 110px 30px">
       <span><b>${E(g.name)}</b>${size > 1 ? ' <b>+' + g.plus + '</b>' : ''}${g.note ? '<small>' + E(g.note) + '</small>' : ''}</span>
@@ -517,7 +519,8 @@
         <button class="btn btn-line btn-sm" type="button" data-hm="lock">${sh.open ? 'Stop her editing' : 'Allow editing again'}</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="newlink">New link</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="sheetoff">Turn off</button>
-        <button class="btn btn-line btn-sm" type="button" data-hm="listcsv">Download Excel (CSV)</button></div>
+        <button class="btn btn-line btn-sm" type="button" data-hm="listcsv">Download Excel (CSV)</button>
+        <button class="btn btn-acc btn-sm" type="button" data-hm="dlall">Download all gate passes (ZIP)</button></div>
       <p style="margin-top:10px;font-weight:600">${people(G)} people on the form${loose.length ? ', ' + people(loose) + ' not on a table' : ''}.${sh.open ? '' : ' Editing is closed.'}</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><input class="in" id="hmTName" maxlength="40" placeholder="New table name" style="max-width:260px">
         <button class="btn btn-acc btn-sm" type="button" data-hm="addtable">Add table</button></div>
@@ -562,43 +565,96 @@
     document.activeElement.blur(); renderList(); renderCanvas(); renderTables(); renderInsp(); saveSheet();
   }
   async function removePass(g) {
-    const p = passOf(g); if (!p) return true;
-    const { data, error } = await sb.from('rsvps').delete().eq('id', p.id).select('id');
-    if (error || !data || !data.length) { say('Could not cancel the old pass' + (error ? ': ' + error.message : '.')); return false; }
-    R = R.filter(r => r.id !== p.id); return true;
+    const ids = passesOf(g).map(p => p.id); if (!ids.length) return true;
+    const { data, error } = await sb.from('rsvps').delete().in('id', ids).select('id');
+    const gone = new Set((data || []).map(r => r.id));
+    R = R.filter(r => !gone.has(r.id));
+    if (error || gone.size !== ids.length) { say('Could not cancel all the old passes' + (error ? ': ' + error.message : '.')); return false; }
+    return true;
   }
   let passBusy = false;
+  async function ensurePasses(e, g) {
+    const row = sh.doc.tables.find(t => t.k === g.t), size = 1 + g.plus, label = RULE.passLabel(g.k);
+    if (size > 10) throw new Error('At most 10 seats per guest.');
+    const find = async () => {
+      const r = await sb.from('rsvps').select('*').eq('event_id', e.id).eq('batch_label', label).order('batch_label').order('card_no');
+      if (r.error) throw new Error(r.error.message);
+      return r.data;
+    };
+    let list = await find();
+    if (!list.length) {
+      if (!row || !isComplete(row)) throw new Error('Fill the table first.');
+      const made = await sb.rpc('create_card_batch', { p_event: e.id, p_count: size, p_admits: 1, p_label: label });
+      if (made.error) throw new Error(made.error.message);
+      list = await find();
+    }
+    if (list.length !== size) throw new Error('Seats changed. Press "make new passes" first.');
+    if (row && row.tid) {
+      const a = await sb.rpc('seat_assign', { p_event: e.id, p_rows: list.map(p => ({ id: p.id, table_id: row.tid })) });
+      if (a.error) throw new Error(a.error.message);
+    }
+    for (let i = 0; i < list.length; i++) {
+      const name = i ? g.name.slice(0, 48) + ' (guest ' + (i + 1) + ')' : g.name.slice(0, 60);
+      const c = await sb.rpc('card_set_name', { p_event: e.id, p_id: String(list[i].id), p_name: name });
+      if (c.error) throw new Error(c.error.message);
+      list[i].name = name;
+    }
+    return list;
+  }
+
   async function sendPass(gk) {
     const e = evo(), g = sh.doc.guests.find(x => x.k === gk); if (!e || !g || passBusy) return;
-    const row = sh.doc.tables.find(t => t.k === g.t);
-    let p = passOf(g);
-    if (!p && (!row || !isComplete(row))) return say('Fill the table first.');
-    if (1 + g.plus > 10) return say('One pass can admit at most 10 people.');
     let n = g.phone.replace(/\D/g, ''); if (n.startsWith('00')) n = n.slice(2); if (n.startsWith('0')) n = '234' + n.slice(1);
     if (n.length < 10) return say('Check the phone number.');
-    const w = window.open('', '_blank');                 /* opened while the tap still counts, so it is not blocked */
+    const w = window.open('', '_blank');
     if (!w) return say('Your browser blocked the WhatsApp window. Allow pop-ups and try again.');
     passBusy = true;
     try {
-      const label = RULE.passLabel(g.k);
-      const find = async () => { const r = await sb.from('rsvps').select('*').eq('event_id', e.id).eq('batch_label', label); if (r.error) throw new Error(r.error.message); return r.data[0]; };
-      if (!p) p = await find();
-      if (!p) {
-        const made = await sb.rpc('create_card_batch', { p_event: e.id, p_count: 1, p_admits: 1 + g.plus, p_label: label });
-        if (made.error) throw new Error(made.error.message);
-        p = await find();
-        if (!p) throw new Error('The pass could not be found after creating it.');
-      }
-      const a = await sb.rpc('seat_assign', { p_event: e.id, p_rows: [{ id: p.id, table_id: row ? row.tid : p.table_id }] });
-      if (a.error) throw new Error(a.error.message);
-      const c = await sb.rpc('card_set_name', { p_event: e.id, p_id: String(p.id), p_name: g.name });
-      if (c.error) throw new Error(c.error.message);
-      const text = 'Hello ' + g.name.split(' ')[0] + ', here is your gate pass for ' + e.title + (row ? ' (' + row.name + ')' : '') +
-        '. It admits ' + (1 + g.plus) + '. Show the QR code at the entrance:\n' + TICKET() + '?c=' + p.ticket_code;
+      const list = await ensurePasses(e, g);
+      const row = sh.doc.tables.find(t => t.k === g.t);
+      const links = list.map((p, i) => (list.length > 1 ? 'Seat ' + (i + 1) + ': ' : '') + TICKET() + '?c=' + p.ticket_code).join('\n');
+      const text = 'Hello ' + g.name.split(' ')[0] + ', here ' + (list.length > 1 ? 'are your gate passes (one per seat)' : 'is your gate pass') +
+        ' for ' + e.title + (row ? ' (' + row.name + ')' : '') + '. Show the QR code at the entrance:\n' + links;
       w.opener = null; w.location = 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
       if (typeof window.load === 'function') await window.load(true);
       renderList();
     } catch (x) { w.close(); say('Could not make the pass: ' + (x.message || x)); }
+    finally { passBusy = false; }
+  }
+
+  async function loadZip() {
+    if (window.JSZip) return;
+    await new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+      s.onload = ok; s.onerror = () => { s.remove(); no(new Error('Could not load the ZIP tool.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  async function downloadPasses(guests, fileName) {
+    const e = evo(); if (!e || passBusy) return;
+    passBusy = true;
+    const skipped = [];
+    try {
+      await loadZip();
+      const zip = new JSZip(); let n = 0;
+      for (const g of guests) {
+        try {
+          const list = await ensurePasses(e, g);
+          for (let i = 0; i < list.length; i++) {
+            msg('Drawing pass ' + (n + 1) + '...');
+            const c = await makePass(list[i]);
+            zip.file(g.name.replace(/[^a-z0-9]+/gi, '-') + '-' + g.k.slice(-4) + '-seat-' + (i + 1) + '.png', await toPng(c));
+            c.width = c.height = 0; n++;
+          }
+        } catch (x) { skipped.push(g.name + ' (' + (x.message || x) + ')'); }
+      }
+      if (n) saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), fileName + '-' + e.slug + '.zip');
+      msg((n ? 'Downloaded ' + n + ' passes.' : 'No passes made.') + (skipped.length ? ' Skipped: ' + skipped.join(', ') : ''));
+      if (typeof window.load === 'function') await window.load(true);
+      renderList();
+    } catch (x) { msg('Download failed: ' + (x.message || x)); }
     finally { passBusy = false; }
   }
 
@@ -655,6 +711,8 @@
     if (a === 'rename') return renameTable(arg);
     if (a === 'addg') return addGuest(arg);
     if (a === 'pass') return sendPass(arg);
+    if (a === 'dl') { const g = sh.doc.guests.find(x => x.k === arg); if (g) return downloadPasses([g], 'gate-pass'); return; }
+    if (a === 'dlall') return downloadPasses(sh.doc.guests.filter(x => x.name.trim()), 'celebrant-gate-passes');
     if (a === 'remake') { const g = sh.doc.guests.find(x => x.k === arg); if (g && confirm('Cancel the old pass and send a new one? The old QR will stop working.') && await removePass(g)) { renderList(); } return; }
     if (a === 'rmg') {
       const g = sh.doc.guests.find(x => x.k === arg); if (!g || !confirm('Remove ' + g.name + ' from the list?')) return;
@@ -667,8 +725,9 @@
     const g = sh.doc.guests.find(x => x.k === k); if (!g) return;
     const to = sh.doc.tables.find(t => t.k === e.target.value), why = to && to.k !== g.t ? blocked(to, 1 + g.plus, true) : '';
     if (why) { e.target.value = g.t; e.target.blur(); renderList(); return say(why); }
-    const pass = passOf(g);
-    if (pass && to && to.tid) sb.rpc('seat_assign', { p_event: evo().id, p_rows: [{ id: pass.id, table_id: to.tid }] }).then(r => { if (r.error) say(r.error.message); else pass.table_id = to.tid; });
+    const ps = passesOf(g);
+    if (ps.length && to && to.tid) sb.rpc('seat_assign', { p_event: evo().id, p_rows: ps.map(p => ({ id: p.id, table_id: to.tid })) })
+      .then(r => { if (r.error) say(r.error.message); else ps.forEach(p => { p.table_id = to.tid; }); });
     g.t = e.target.value; e.target.blur(); renderList(); renderCanvas(); renderTables(); renderInsp(); saveSheet();
   });
   sec.addEventListener('change', e => {
@@ -698,7 +757,7 @@
     if (a === 'save') return save();
     if (a === 'reload') { if (dirty && !confirm('Throw away your unsaved changes?')) return; return loadHall(); }
     if (a === 'tolist') return $('#hmList').scrollIntoView({ behavior: 'smooth' });
-    if (['refreshlist', 'wa', 'copylist', 'lock', 'newlink', 'listcsv', 'mktables', 'rmg', 'addtable', 'rename', 'addg', 'pass', 'remake'].includes(a)) return listAction(a, arg);
+    if (['refreshlist', 'wa', 'copylist', 'lock', 'newlink', 'listcsv', 'mktables', 'rmg', 'addtable', 'rename', 'addg', 'pass', 'remake', 'dl', 'dlall'].includes(a)) return listAction(a, arg);
     if (!L) return;
     const it = cur();
     if (a === 'undo') {

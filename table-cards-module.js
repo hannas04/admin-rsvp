@@ -48,13 +48,14 @@
   let cards = [], formTables = new Set();
 
   const people = g => 1 + (+g.plus_ones || 0);
-  const cardsAt = t => cards.filter(r => String(r.table_id) === String(t.id));
+  const cardsAt = t => cards.filter(r => String(r.table_id) === String(t.id) && !RULE.isFormPass(r));
   const rsvpAt = t => (typeof R !== 'undefined' && Array.isArray(R) ? R : [])
     .filter(g => g.source !== 'batch' && g.status === 'attending' && String(g.table_id) === String(t.id));
   const isCardTable = t => cardsAt(t).length > 0;
   const isFree = t => !isCardTable(t) && !rsvpAt(t).length && !formTables.has(String(t.id));
 
   function paint() {
+    const sn = $('#tcSeatsN'); if (RULE.per()) sn.value = RULE.per(); sn.readOnly = !!RULE.per();
     const list = tables.filter(isCardTable), free = tables.filter(isFree);
     const total = list.reduce((s, t) => s + cardsAt(t).length, 0);
     $('#tcList').innerHTML = list.length
@@ -122,6 +123,7 @@
     } catch (e) { msg('Could not load tables: ' + (e.message || e)); }
   }
   $('#tcRef').onclick = () => { sig = ''; load_(); };
+  document.addEventListener('rulechange', () => { if (!sec.hidden) paint(); });
   const evSel = document.getElementById('evSel');
   if (evSel) evSel.addEventListener('change', () => { tables = []; cards = []; sig = ''; $('#tcList').textContent = 'Loading...'; $('#tcFree').innerHTML = ''; msg(''); if (!sec.hidden) load_(); });
   setInterval(() => { if (!sec.hidden && !document.hidden && !busy) load_(true); }, 10000);
@@ -195,7 +197,7 @@
     const byTable = new Map(tables.map(t => [String(t.id), t])), zip = new JSZip(), csv = ['table,seat,code'];
     const count = {}; let done = 0;
     for (const r of rows) {
-      const t = byTable.get(String(r.table_id)); if (!t) continue;
+      const t = byTable.get(String(r.table_id)); if (!t || RULE.isFormPass(r)) continue;
       const k = count[t.id] = (count[t.id] || 0) + 1;
       const c = passPng(t, r.ticket_code);
       zip.file(fileOf(t) + '-seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
@@ -236,10 +238,11 @@
   }
 
   $('#tcNew').onclick = () => run(async (ev, event) => {
-    const seats = Math.max(1, Math.min(60, Math.floor(+$('#tcSeatsN').value) || 10));
+    const seats = RULE.per() || Math.max(1, Math.min(60, Math.floor(+$('#tcSeatsN').value) || 10));
     const typed = $('#tcNames').value.split('\n').map(s => s.trim().slice(0, 40)).filter(Boolean);
     const names = typed.length ? typed : Array(Math.max(1, Math.min(100, Math.floor(+$('#tcCount').value) || 1))).fill('');
     const have = new Set(((await seatingData(ev)).tables || []).map(t => low(tl(t))));
+    if (RULE.needed() && have.size + names.length > RULE.needed()) return RULE.total() + ' guests need ' + RULE.needed() + ' tables, so only ' + Math.max(0, RULE.needed() - have.size) + ' more can be made.';
     const clash = typed.find((n, i) => have.has(low(n)) || typed.findIndex(x => low(x) === low(n)) !== i);
     if (clash) return 'The name "' + clash + '" is already used. Choose another name.';
     if (!confirm('Create ' + names.length + ' table(s) of ' + seats + ' seats with ' + names.length * seats + ' gate passes for "' + event.title + '"?')) return '';

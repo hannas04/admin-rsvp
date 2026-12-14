@@ -56,5 +56,22 @@
   setInterval(() => { const id = evId(); if (id && id !== pulled) { pulled = id; pull(); } }, 1500);
   setInterval(() => { if (!document.hidden) pull(); }, 45000);
 
+  const baseRpc = sb.rpc.bind(sb);
+  sb.rpc = function (name, args, opts) {
+    const adding = name === 'seating_save_table' && !args.p_id ? 1
+      : name === 'seating_make_tables' ? Math.max(1, +args.p_count || 1) : 0;
+    if (!adding) return baseRpc(name, args, opts);
+    const stop = message => ({ data: null, error: { message } });
+    return (async () => {
+      if (!needed()) await pull();
+      if (!needed()) return stop('Set the total guests and seats per table on Overview before creating tables.');
+      const { data, error } = await baseRpc('seating_load', { p_event: args.p_event });
+      if (error || !data) return stop('Could not check the table limit. Try again.');
+      const room = Math.max(0, needed() - (data.tables || []).length);
+      if (adding > room) return stop(total() + ' guests need only ' + needed() + ' tables (' + room + ' left to make). Increase the total guests on Overview to add more.');
+      return baseRpc(name, args, opts);
+    })();
+  };
+
   window.RULE = { total, per, needed, save, pull, isFormPass, passLabel, headcount, synced: () => synced };
 })();
