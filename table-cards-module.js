@@ -28,6 +28,7 @@
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:12px">
         <label class="muted">How many tables<input class="in" id="tcCount" type="number" min="1" max="100" value="1"></label>
         <label class="muted">Seats at each table<input class="in" id="tcSeatsN" type="number" min="1" max="60" value="10"></label></div>
+      <label class="muted" id="tcSideW" hidden style="display:block;margin-top:10px">These tables are for<select class="in" id="tcSide"><option value="">No side</option><option value="groom">Groom's side</option><option value="bride">Bride's side</option></select></label>
       <label class="muted" style="display:block;margin-top:10px">Table names (optional, one per line; this replaces "How many tables")
         <textarea class="in" id="tcNames" rows="3" placeholder="Groom's family&#10;Bride's friends"></textarea></label>
       <button class="btn btn-acc" id="tcNew" type="button" style="margin-top:12px">Create tables and gate passes</button>
@@ -55,6 +56,8 @@
   const isFree = t => !isCardTable(t) && !rsvpAt(t).length && !formTables.has(String(t.id));
 
   function paint() {
+    $('#tcSideW').hidden = !set.wedding;
+    const so = $('#tcSide').options; so[1].textContent = sideName('groom'); so[2].textContent = sideName('bride');
     const sn = $('#tcSeatsN'); if (RULE.per()) sn.value = RULE.per(); sn.readOnly = !!RULE.per();
     const list = tables.filter(isCardTable), free = tables.filter(isFree);
     const total = list.reduce((s, t) => s + cardsAt(t).length, 0);
@@ -250,7 +253,7 @@
       if (!evo() || evo().id !== ev) throw new Error('The selected event changed.');
       msg('Creating table ' + (i + 1) + ' of ' + names.length + '...');
       const before = new Set(((await seatingData(ev)).tables || []).map(t => String(t.id)));
-      const { error } = await sb.rpc('seating_save_table', { p_event: ev, p_id: null, p_name: names[i], p_seats: seats, p_side: '', p_shape: 'round' });
+      const { error } = await sb.rpc('seating_save_table', { p_event: ev, p_id: null, p_name: names[i], p_seats: seats, p_side: set.wedding ? $('#tcSide').value : '', p_shape: 'round' });
       if (error) throw new Error(error.message);
       const t = ((await seatingData(ev)).tables || []).find(x => !before.has(String(x.id)));
       if (!t) throw new Error('The new table could not be found.');

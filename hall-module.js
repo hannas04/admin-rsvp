@@ -86,7 +86,7 @@
             <button class="btn btn-line btn-sm" type="button" data-hm="measure" id="hmMeas">Show measurements</button>
             <button class="btn btn-line btn-sm" type="button" data-hm="tilt" id="hmTilt">3D view</button>
             <button class="btn btn-line btn-sm" type="button" data-hm="picture">Download picture</button>
-            <button class="btn btn-line btn-sm" type="button" data-hm="sizes">Download measurements</button>
+            <button class="btn btn-line btn-sm" type="button" data-hm="sizes">Download measurements</button></div><div class="hm-tools" id="hmSideTools" hidden><button class="btn btn-line btn-sm" type="button" data-hm="flipsides">Swap groom / bride sides</button><button class="btn btn-line btn-sm" type="button" data-hm="sidesplit">Put each side on its half</button><span class="muted" id="hmSideNote"></span>
           </div>
           <div class="hm-view" id="hmView"><div id="hmStage"></div></div>
           <p class="muted" style="margin-top:10px">Tip: click an item to see the free space around it. <b style="color:var(--bad)">Red</b> means less than 90 cm, too tight to walk. The guide starts at the first <b>Entrance</b>. Arrow keys nudge, Delete removes.</p></div>
@@ -135,6 +135,9 @@
 
   /* ---------- state ---------- */
   let L = null, tables = [], tablesOk = false, sel = null, dirty = false, loadedFor = null, hasSaved = false, sqlMissing = false, seq = 0;
+  let wedSet = { wedding: false, groom_label: 'Groom', bride_label: 'Bride' };
+  const sideName = k => k === 'groom' ? wedSet.groom_label + "'s side" : k === 'bride' ? wedSet.bride_label + "'s side" : '';
+  const wedRule = () => (window.RULE && RULE.wed ? RULE.wed() : { on: false, groom: 0, bride: 0 });
   const msg = t => { $('#hmMsg').textContent = t || ''; };
   const cur = () => L && L.items.find(i => i.id === sel);
   const setDirty = v => { dirty = v !== false; $('#hmSave').textContent = dirty ? 'Save hall map *' : 'Save hall map'; };
@@ -172,12 +175,18 @@
   const counts = () => Object.fromEntries(Object.entries(seated()).map(([k, v]) => [k, v.n]));
 
   /* a free place on the floor, nearest to the wanted point */
-  function findSpot(w, h, wx, wy) {
+  function findSpot(w, h, wx, wy, side) {
+    let x0 = w / 2 + 0.8, x1 = L.w - w / 2 - 0.8;
+    if (wedSet.wedding && (side === 'groom' || side === 'bride')) {
+      const right = (side === 'groom') === (L.groomRight !== false);
+      const a = right ? Math.max(x0, L.w / 2 + w / 2 + 0.3) : x0, b = right ? x1 : Math.min(x1, L.w / 2 - w / 2 - 0.3);
+      if (a <= b) { x0 = a; x1 = b; wx = right ? L.w * 0.75 : L.w * 0.25; }
+    }
     const solid = L.items.filter(i => HALL.TYPES[i.type].blocks || ['entrance', 'dance', 'rug'].includes(i.type));
     const rad = i => { const r = i.rot * Math.PI / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r)); return { x: i.w / 2 * c + i.h / 2 * s, y: i.w / 2 * s + i.h / 2 * c }; };
     const boxes = solid.map(i => ({ x: i.x, y: i.y, r: rad(i), pad: i.type === 'table' ? 1.9 : 1 }));
     let best = null, bd = 1e9;
-    for (let y = h / 2 + 0.8; y <= L.h - h / 2 - 0.8; y += 0.5) for (let x = w / 2 + 0.8; x <= L.w - w / 2 - 0.8; x += 0.5) {
+    for (let y = h / 2 + 0.8; y <= L.h - h / 2 - 0.8; y += 0.5) for (let x = x0; x <= x1; x += 0.5) {
       const d = Math.hypot(x - wx, y - wy); if (d >= bd) continue;
       if (boxes.every(b => Math.abs(x - b.x) >= w / 2 + b.r.x + b.pad || Math.abs(y - b.y) >= h / 2 + b.r.y + b.pad)) { best = { x, y }; bd = d; }
     }
@@ -201,7 +210,7 @@
     const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId));
     const stg = L.items.find(i => i.type === 'stage'), top = (stg ? stg.y + stg.h / 2 : 1) + 2.5;
     tables.filter(t => !placed.has(String(t.id))).forEach(t => {
-      const z = HALL.tableSize(t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', t.seats), p = findSpot(z.w, z.h, L.w / 2, top + 1.5);
+      const z = HALL.tableSize(t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', t.seats), p = findSpot(z.w, z.h, L.w / 2, top + 1.5, t.side);
       placeTable(t, p.x, p.y);
     });
   }
@@ -232,14 +241,32 @@
     $('#hmSnap').checked = L.snap; $('#hmGrid').checked = L.grid;
     $('#hmMeas').classList.toggle('on', L.measure); $('#hmTilt').classList.toggle('on', tilted); $('#hmView').classList.toggle('tilt', tilted);
     $('#hmUndo').disabled = !undo.length;
+    $('#hmSideTools').hidden = !wedSet.wedding;
+    $('#hmSideNote').textContent = (L.groomRight !== false
+      ? wedSet.bride_label + "'s side on the LEFT, " + wedSet.groom_label + "'s side on the RIGHT"
+      : wedSet.groom_label + "'s side on the LEFT, " + wedSet.bride_label + "'s side on the RIGHT") + ' (facing the stage).';
   }
   function renderTables() {
     const box = $('#hmTables');
     if (!tablesOk) { box.innerHTML = '<p class="muted">Could not load the tables. Open the Seating tab, then press Reload.</p>'; return; }
     if (!tables.length) { box.innerHTML = '<p class="muted">No tables yet. Create them in the Seating tab, or from the celebrant\'s list below.</p>'; return; }
-    const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId)), left = tables.filter(t => !placed.has(String(t.id))).length, c = counts();
-    box.innerHTML = (left ? `<button class="btn btn-acc btn-sm" type="button" data-hm="placeall" style="margin-bottom:8px">Place all ${left} unplaced tables</button><p class="muted" style="margin-bottom:8px">Guests at a table that is not on the map are told to ask an usher.</p>` : '') +
-      tables.map(t => `<div class="hm-tr"><span><b>${E(tlabel(t))}</b> <small class="${(c[String(t.id)] || 0) > +t.seats ? 'hm-over' : 'muted'}">${c[String(t.id)] || 0} of ${+t.seats} seats</small></span>${placed.has(String(t.id)) ? '<span class="pill ok">On map</span>' : `<button class="btn btn-line btn-sm" type="button" data-hm="place:${E(t.id)}">Place</button>`}</div>`).join('');
+    const placed = new Set(L.items.filter(i => i.type === 'table').map(i => i.tableId)), left = tables.filter(t => !placed.has(String(t.id))).length, c = counts(), w = wedRule();
+    const wedOn = !!wedSet.wedding, isSide = k => k === 'groom' || k === 'bride';
+    const tag = k => isSide(k) ? ' <span class="pill" style="background:' + (k === 'groom' ? '#3a7bd5' : 'var(--acc)') + ';color:#fff">' + E(sideName(k)) + '</span>' : '';
+    const line = t => {
+      const n = c[String(t.id)] || 0, seats = +t.seats || 0;
+      const state = n > seats ? 'over by ' + (n - seats) : n === seats ? 'complete \u2713' : (seats - n) + ' left';
+      return '<div class="hm-tr"><span><b>' + E(tlabel(t)) + '</b>' + (wedOn ? tag(t.side) : '') + ' <small class="' + (n > seats ? 'hm-over' : 'muted') + '">' + n + ' of ' + seats + ' seats \u00b7 ' + state + '</small></span>' +
+        (placed.has(String(t.id)) ? '<span class="pill ok">On map</span>' : '<button class="btn btn-line btn-sm" type="button" data-hm="place:' + E(t.id) + '">Place</button>') + '</div>';
+    };
+    const sum = (k, want) => {
+      const ts = tables.filter(t => t.side === k), n = ts.reduce((a, t) => a + (c[String(t.id)] || 0), 0), seats = ts.reduce((a, t) => a + (+t.seats || 0), 0);
+      return '<div class="hm-note" style="margin-bottom:6px"><span><b>' + E(sideName(k)) + '</b>: ' + ts.length + ' table' + (ts.length === 1 ? '' : 's') + ' \u00b7 <b>' + n + '</b> guests' + (want ? ' of ' + want + ' \u00b7 <b>' + Math.max(0, want - n) + '</b> still to come' : '') + ' \u00b7 ' + Math.max(0, seats - n) + ' seats free</span></div>';
+    };
+    const groups = wedOn ? [['groom', tables.filter(t => t.side === 'groom')], ['bride', tables.filter(t => t.side === 'bride')], ['', tables.filter(t => !isSide(t.side))]] : [['', tables]];
+    box.innerHTML = (left ? '<button class="btn btn-acc btn-sm" type="button" data-hm="placeall" style="margin-bottom:8px">Place all ' + left + ' unplaced tables</button><p class="muted" style="margin-bottom:8px">Guests at a table that is not on the map are told to ask an usher.</p>' : '') +
+      (wedOn ? sum('groom', w.groom) + sum('bride', w.bride) : '') +
+      groups.map(([k, list]) => list.length ? (wedOn ? '<div class="hm-g" style="margin-top:8px">' + E(k ? sideName(k) : 'No side yet') + '</div>' : '') + list.map(line).join('') : '').join('');
   }
   const walkText = it => {
     const p = HALL.plan(L, it.id);
@@ -303,6 +330,7 @@
       hasSaved = false; L = HALL.blank();
     } else { hasSaved = !!h.data; L = h.data ? HALL.norm(h.data) : HALL.blank(); if (!quiet || !$('#hmMsg').textContent.startsWith('Run')) msg(''); }
     tablesOk = !s.error && !!s.data; tables = tablesOk ? (s.data.tables || []) : [];
+    if (tablesOk && s.data.settings) wedSet = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, s.data.settings);
     syncTables(); sel = null; dirty = false; sig = ''; undo = []; lastKey = '';
     const placedNow = autoPlace();
     sh = null; sheetErr = '';
@@ -315,9 +343,10 @@
     try {
       const { data, error } = await sb.rpc('seating_load', { p_event: e.id });
       if (error || !data || !evo() || String(evo().id) !== String(e.id)) return;
-      const before = JSON.stringify(tables);
+      const before = JSON.stringify([tables, wedSet]);
       tablesOk = true; tables = data.tables || [];
-      if (JSON.stringify(tables) !== before) { syncTables(); const n = autoPlace(); renderAll(); if (n) msg(placedNote(n)); }
+      if (data.settings) wedSet = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings);
+      if (JSON.stringify([tables, wedSet]) !== before) { syncTables(); const n = autoPlace(); renderAll(); if (n) msg(placedNote(n)); }
     } catch (x) {
       if (tablesOk) return;
       tablesOk = false;
@@ -345,7 +374,7 @@
 
   /* ================================================================== CELEBRANT'S GUEST LIST */
   let sh = null, sheetErr = '', sheetBusy = false;
-  const sheetUrl = () => FIND_PAGE + 'list.html?k=' + sh.token;
+  const sheetUrl = side => FIND_PAGE + 'list.html?k=' + sh.token + (side ? '&side=' + side : '');
   const copyOf = o => JSON.parse(JSON.stringify(o));
   const missing = m => /function|does not exist|schema cache|Could not find/i.test(m || '');
 
@@ -366,7 +395,7 @@
     tables.forEach(t => {
       const tid = String(t.id), name = tlabel(t).slice(0, 40), total = +t.seats || 8, left = total - (cardsAt[tid] || 0);
       let row = D.tables.find(x => x.tid === tid) || D.tables.find(x => !x.tid && low(x.name) === low(name));
-      if (row) Object.assign(row, { tid, name, seats: Math.max(1, Math.min(60, left)) });
+      if (row) Object.assign(row, { tid, name, seats: Math.max(1, Math.min(60, left)), side: t.side || row.side || '' });
     });
   }
   async function refreshSheet() {
@@ -502,7 +531,8 @@
     const card = (t, list) => {
       const n = t.k ? atTable(t) : people(list), over = t.k && n > rowSeats(t), done = t.k && isComplete(t);
       const badge = !t.k ? String(n) : n + ' of ' + rowSeats(t) + (done ? ' ✓ Complete' : over ? ' — too many' : '');
-      return `<div class="hm-card"><h4><span>${E(t.name)}${t.k ? ` <button type="button" class="btn btn-line btn-sm" data-hm="rename:${E(t.k)}">Rename</button>` : ''}</span><small class="${over ? 'hm-over' : 'muted'}">${badge}</small></h4>
+      const sideSel = t => (t.k && wedSet.wedding) ? ' <select class="in" data-tside="' + E(t.k) + '" style="width:auto;padding:4px"><option value="">No side</option><option value="groom"' + (t.side === 'groom' ? ' selected' : '') + '>' + E(sideName('groom')) + '</option><option value="bride"' + (t.side === 'bride' ? ' selected' : '') + '>' + E(sideName('bride')) + '</option></select>' : '';
+      return `<div class="hm-card"><h4><span>${E(t.name)}${t.k ? ` <button type="button" class="btn btn-line btn-sm" data-hm="rename:${E(t.k)}">Rename</button>` : ''}${sideSel(t)}</span><small class="${over ? 'hm-over' : 'muted'}">${badge}</small></h4>
         ${list.map(g => guestRow(t, g, options)).join('')}
         ${t.k && n < rowSeats(t) ? `<div data-addrow="${E(t.k)}" style="display:grid;gap:6px;margin-top:8px">
           <input class="in" data-new="name" maxlength="60" placeholder="Guest name">
@@ -515,10 +545,16 @@
     const sum = `<div class="hm-note" style="margin-top:10px"><span>${per && tot
       ? `<b>${head}</b> of <b>${tot}</b> guests listed · <b>${per}</b> seats at each table · <b>${tables.length}</b> of <b>${need}</b> tables made${head > tot ? ' · <span class="hm-over">over the total by ' + (head - tot) + '</span>' : ''}`
       : 'No table rule yet. Set the total guests and seats per table on <b>Overview</b>.'}</span></div>`;
-    box.innerHTML = title + sum + `<p class="muted hq-link" style="margin-top:8px">${E(sheetUrl())}</p>
-      <div class="hm-act" style="margin-top:8px"><button class="btn btn-acc btn-sm" type="button" data-hm="wa">Send form on WhatsApp</button>
-        <button class="btn btn-line btn-sm" type="button" data-hm="copylist">Copy link</button>
-        <a class="btn btn-line btn-sm" target="_blank" rel="noopener noreferrer" href="${E(sheetUrl())}">Open the sheet</a>
+    const wed = !!wedSet.wedding;
+    const want = k => k === 'groom' ? wedRule().groom : wedRule().bride;
+    const listed = k => people(G.filter(g => ((sh.doc.tables.find(t => t.k === g.t) || {}).side || '') === k));
+    const sideBlock = k => '<div class="hm-note" style="margin-top:8px"><span><b>' + E(sideName(k)) + '</b> form link<br><small class="hq-link muted">' + E(sheetUrl(k)) + '</small><br><small>' + listed(k) + (want(k) ? ' of ' + want(k) : '') + ' names listed</small></span>' +
+      '<span class="hm-act"><button class="btn btn-acc btn-sm" type="button" data-hm="wa:' + k + '">Send on WhatsApp</button><button class="btn btn-line btn-sm" type="button" data-hm="copylist:' + k + '">Copy link</button>' +
+      '<a class="btn btn-line btn-sm" target="_blank" rel="noopener noreferrer" href="' + E(sheetUrl(k)) + '">Open</a></span></div>';
+    box.innerHTML = title + sum + (wed ? sideBlock('groom') + sideBlock('bride') : '') + `<p class="muted hq-link" style="margin-top:8px">${wed ? '' : E(sheetUrl())}</p>
+      <div class="hm-act" style="margin-top:8px">${wed ? '' : '<button class="btn btn-acc btn-sm" type="button" data-hm="wa">Send form on WhatsApp</button>'}
+        ${wed ? '' : '<button class="btn btn-line btn-sm" type="button" data-hm="copylist">Copy link</button>'}
+        ${wed ? '' : '<a class="btn btn-line btn-sm" target="_blank" rel="noopener noreferrer" href="' + E(sheetUrl()) + '">Open the sheet</a>'}
         <button class="btn btn-line btn-sm" type="button" data-hm="refreshlist">Refresh</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="lock">${sh.open ? 'Stop her editing' : 'Allow editing again'}</button>
         <button class="btn btn-line btn-sm" type="button" data-hm="newlink">New link</button>
@@ -526,7 +562,7 @@
         <button class="btn btn-line btn-sm" type="button" data-hm="listcsv">Download Excel (CSV)</button>
         <button class="btn btn-acc btn-sm" type="button" data-hm="dlall">Download all gate passes (ZIP)</button></div>
       <p style="margin-top:10px;font-weight:600">${people(G)} people on the form${loose.length ? ', ' + people(loose) + ' not on a table' : ''}.${sh.open ? '' : ' Editing is closed.'}</p>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><input class="in" id="hmTName" maxlength="40" placeholder="New table name" style="max-width:260px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><input class="in" id="hmTName" maxlength="40" placeholder="New table name" style="max-width:260px">${wed ? '<select class="in" id="hmTSide" style="max-width:200px"><option value="">No side</option><option value="groom">' + E(sideName('groom')) + '</option><option value="bride">' + E(sideName('bride')) + '</option></select>' : ''}
         <button class="btn btn-acc btn-sm" type="button" data-hm="addtable">Add table</button></div>
       <div class="hm-sheets">${shown.map(t => card(t, G.filter(g => g.t === t.k))).join('')}${loose.length ? card({ k: '', name: 'No table yet', seats: 0 }, loose) : ''}</div>
       ${shown.length || loose.length ? '' : '<p class="muted" style="margin-top:10px">Nothing filled in yet.</p>'}`;
@@ -542,7 +578,7 @@
     const cardsAt = t ? (cardPeople()[String(t.id)] || 0) : 0, seats = t ? (+t.seats || 8) - cardsAt : (RULE.per() || 10);
     if (seats <= 0) return say(name + ' is already full with table gate passes.');
     if (listed) sh.doc.tables = sh.doc.tables.filter(x => x !== listed);
-    const row = { k: HALL.newKey(), tid: t ? String(t.id) : '', name, seats };
+    const row = { k: HALL.newKey(), tid: t ? String(t.id) : '', name, seats, side: t ? (t.side || '') : (wedSet.wedding ? (($('#hmTSide') || {}).value || '') : '') };
     if (listed) sh.doc.guests.forEach(g => { if (g.t === listed.k) g.t = row.k; });
     sh.doc.tables.push(row);
     $('#hmTName').value = ''; document.activeElement.blur(); renderList(); await saveSheet();
@@ -669,7 +705,7 @@
       if (RULE.needed() && tables.length >= RULE.needed()) { msg('Not created: ' + RULE.total() + ' guests need only ' + RULE.needed() + ' tables. Raise the total on Overview if more are coming.'); break; }
       if (RULE.per()) row.seats = RULE.per();
       const had = new Set(tables.map(t => String(t.id)));
-      const r1 = await sb.rpc('seating_save_table', { p_event: e.id, p_id: null, p_name: row.name, p_seats: row.seats, p_side: '', p_shape: 'round' });
+      const r1 = await sb.rpc('seating_save_table', { p_event: e.id, p_id: null, p_name: row.name, p_seats: row.seats, p_side: row.side || '', p_shape: 'round' });
       if (r1.error) { msg(r1.error.message); break; }
       const r2 = await sb.rpc('seating_load', { p_event: e.id });
       if (r2.error) { msg(r2.error.message); break; }
@@ -701,8 +737,9 @@
     if (a === 'refreshlist') { await refreshTables(); await refreshSheet(); return renderList(); }
     if (!sh) return;
     const e = evo();
-    if (a === 'wa') return window.open('https://wa.me/?text=' + encodeURIComponent('Please fill in the guest list for ' + e.title + ' here: ' + sheetUrl()), '_blank', 'noopener');
-    if (a === 'copylist') { try { await navigator.clipboard.writeText(sheetUrl()); say('Link copied'); } catch (x) { window.prompt('Copy this link:', sheetUrl()); } return; }
+    const sd = arg === 'groom' || arg === 'bride' ? arg : '';
+    if (a === 'wa') return window.open('https://wa.me/?text=' + encodeURIComponent('Please fill in the guest list for ' + e.title + (sd ? ' (' + sideName(sd) + ')' : '') + ' here: ' + sheetUrl(sd)), '_blank', 'noopener');
+    if (a === 'copylist') { try { await navigator.clipboard.writeText(sheetUrl(sd)); say('Link copied'); } catch (x) { window.prompt('Copy this link:', sheetUrl(sd)); } return; }
     if (a === 'lock' || a === 'newlink') {
       if (a === 'newlink' && !confirm('Make a new link? The old link will stop working.')) return;
       const { data, error } = await sb.rpc('sheet_admin_set', { p_event: e.id, p_open: a === 'lock' ? !sh.open : sh.open, p_new_link: a === 'newlink' });
@@ -734,6 +771,17 @@
       .then(r => { if (r.error) say(r.error.message); else ps.forEach(p => { p.table_id = to.tid; }); });
     g.t = e.target.value; e.target.blur(); renderList(); renderCanvas(); renderTables(); renderInsp(); saveSheet();
   });
+  sec.addEventListener('change', async e => {
+    const k = e.target.dataset && e.target.dataset.tside; if (!k || !sh) return;
+    const row = sh.doc.tables.find(t => t.k === k); if (!row) return;
+    const side = e.target.value, t = row.tid && tables.find(x => String(x.id) === row.tid);
+    if (t) {
+      const r = await sb.rpc('seating_save_table', { p_event: evo().id, p_id: t.id, p_name: t.name || '', p_seats: +t.seats, p_side: side, p_shape: t.shape || 'round' });
+      if (r.error) { say(r.error.message); return renderList(); }
+      t.side = side; syncTables();
+    }
+    row.side = side; renderAll(); await saveSheet();
+  });
   sec.addEventListener('change', e => {
     const k = e.target.dataset.phone; if (!k || !sh) return;
     const g = sh.doc.guests.find(x => x.k === k); if (!g) return;
@@ -746,6 +794,19 @@
     if (wrap) { e.preventDefault(); addGuest(wrap.dataset.addrow); }
   });
   document.addEventListener('rulechange', () => { if (!sec.hidden && L && !$('#hmList').contains(document.activeElement)) renderList(); });
+
+  sec.addEventListener('change', async e => {
+    const k = e.target.dataset && e.target.dataset.tside; if (!k || !sh) return;
+    const row = sh.doc.tables.find(t => t.k === k); if (!row) return;
+    const side = e.target.value, t = row.tid && tables.find(x => String(x.id) === row.tid);
+    if (t) {
+      const r = await sb.rpc('seating_save_table', { p_event: evo().id, p_id: t.id, p_name: t.name || '', p_seats: +t.seats, p_side: side, p_shape: t.shape || 'round' });
+      if (r.error) { say(r.error.message); return renderList(); }
+      t.side = side; syncTables();
+    }
+    row.side = side; renderAll(); await saveSheet();
+    if (t) say('Side saved. Press "Put each side on its half" to move this table on the map.');
+  });
 
   /* ---------- clicks ---------- */
   sec.addEventListener('click', e => {
@@ -782,10 +843,12 @@
     } else if (a === 'place') {
       const t = tables.find(x => String(x.id) === arg); if (!t) return;
       remember();
-      const z = HALL.tableSize(t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', t.seats), p = findSpot(z.w, z.h, L.w / 2, L.h / 2);
+      const z = HALL.tableSize(t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', t.seats), p = findSpot(z.w, z.h, L.w / 2, L.h / 2, t.side);
       sel = placeTable(t, p.x, p.y).id;
     } else if (a === 'placeall') { remember(); placeAll(); sel = null; }
     else if (a === 'styleall') { remember(); L.items.forEach(i => { if (i.type === 'table') Object.assign(i, { color: '', chair: '', flower: '', fc: '' }); }); }
+    else if (a === 'flipsides') { remember(); L.groomRight = L.groomRight === false; L.items.forEach(i => { if (i.type === 'table' && (i.side === 'groom' || i.side === 'bride')) { i.x = clamp(L.w - i.x, 0, L.w); i.rot = (360 - (i.rot || 0)) % 360; } }); }
+    else if (a === 'sidesplit') { remember(); L.items = L.items.filter(i => !(i.type === 'table' && (i.side === 'groom' || i.side === 'bride'))); placeAll(); sel = null; }
     else if (!it) return;
     else if (a === 'rot') { remember(); it.rot = (Math.round(it.rot) + 15) % 360; }
     else if (a === 'resetstyle') { remember(); Object.assign(it, { color: '', chair: '', flower: '', fc: '' }); }

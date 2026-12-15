@@ -348,14 +348,16 @@
   }
 
   function renderFilters() {
+    if ((cat === 'groom' || cat === 'bride') && !S.settings.wedding) cat = 'all';
     const f = [['unseated', 'Unseated'], ['all', 'All'], ['seated', 'Seated']];
-    if (S.settings.wedding) f.push(['groom', S.settings.groom_label], ['bride', S.settings.bride_label], ['noside', 'No side']);
     if (!f.some(x => x[0] === S.filter)) S.filter = 'unseated';
-    const cb = [['all', 'All tables'], ['rsvp', 'RSVP'], ['cards', 'Table cards'], ['form', "Celebrant's form"]]
+    const sideTabs = S.settings.wedding ? [['groom', sideLabel('groom')], ['bride', sideLabel('bride')]] : [];
+    const cb = [['all', 'All tables'], ...sideTabs, ['rsvp', 'RSVP'], ['cards', 'Table cards'], ['form', "Celebrant's form"]]
       .map(([k, l]) => `<button type="button" class="sb-f${cat === k ? ' on' : ''}" data-cat="${k}" style="font-weight:700">${E(l)}</button>`).join('');
-    $('#sbFil').innerHTML = cb + (cat === 'form' || cat === 'cards' ? '' : '<div style="flex-basis:100%"></div>' + f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join(''));
-    $('#sbQ').placeholder = cat === 'form' || cat === 'cards' ? 'Search a name or table\u2026' : 'Search an RSVP guest\u2026';
-    $('.sb-guests h3', sec).textContent = cat === 'form' ? "Celebrant's guests" : cat === 'cards' ? 'Table cards' : 'RSVP guests (assign seats)';
+    const ro = ['form', 'cards', 'groom', 'bride'].includes(cat);
+    $('#sbFil').innerHTML = cb + (ro ? '' : '<div style="flex-basis:100%"></div>' + f.map(([k, l]) => `<button type="button" class="sb-f${S.filter === k ? ' on' : ''}" data-f="${k}">${E(l)}</button>`).join(''));
+    $('#sbQ').placeholder = ro ? 'Search a name or table\u2026' : 'Search an RSVP guest\u2026';
+    $('.sb-guests h3', sec).textContent = cat === 'form' ? "Celebrant's guests" : cat === 'cards' ? 'Table cards' : (cat === 'groom' || cat === 'bride') ? sideLabel(cat) + ': everyone at these tables' : 'RSVP guests (assign seats)';
   }
 
   $('#sbFil').addEventListener('click', e => {
@@ -365,7 +367,7 @@
 
   function guestRow(g) {
     const t = S.tables.find(x => g.table_id && same(x.id, g.table_id));
-    const sides = S.settings.wedding
+    const sides = false && S.settings.wedding
       ? `<span class="sb-sg"><button type="button" data-side="groom" class="${g.side === 'groom' ? 'on groom' : ''}" title="${E(sideLabel('groom'))}">G</button><button type="button" data-side="bride" class="${g.side === 'bride' ? 'on bride' : ''}" title="${E(sideLabel('bride'))}">B</button></span>`
       : '';
     const opts = S.tables.filter(x => !locked(x.id) || (g.table_id && same(g.table_id, x.id))).map(x => {
@@ -402,8 +404,26 @@
     $('#sbList').innerHTML = (rows.join('') || '<div class="muted" style="padding:14px;text-align:center">No table has gate passes yet. Use the Table cards tab to create them.</div>') + loose.join('');
   }
 
+  function renderSideGuests() {
+    const rows = [];
+    S.tables.filter(t => t.side === cat).forEach(t => {
+      formList(t.id).forEach(g => { if (hit(g.name, tlabel(t))) rows.push(readRow(g.name + (g.n > 1 ? ' +' + (g.n - 1) : ''), tlabel(t) + " \u00b7 celebrant's form")); });
+      const p = passes(t.id); if (p && hit(tlabel(t))) rows.push(readRow(tlabel(t), p + ' table-card passes'));
+      rsvps().filter(g => g.table_id && same(g.table_id, t.id)).sort(byName).forEach(g => { if (hit(g.name, tlabel(t))) rows.push(readRow(g.name + (party(g) > 1 ? ' +' + (party(g) - 1) : ''), tlabel(t) + ' \u00b7 RSVP')); });
+    });
+    $('#sbList').innerHTML = rows.join('') || '<div class="muted" style="padding:14px;text-align:center">Nobody on this side yet. Give tables to this side in the Table names tab.</div>';
+  }
+  function sideSummary() {
+    if (cat !== 'groom' && cat !== 'bride') return '';
+    const w = RULE.wed(), want = cat === 'groom' ? w.groom : w.bride, ts = S.tables.filter(t => t.side === cat);
+    const n = ts.reduce((s, t) => s + used(t.id) + formPeople(t.id), 0), seats = ts.reduce((s, t) => s + (+t.seats || 0), 0);
+    const need = RULE.per() && want ? Math.ceil(want / RULE.per()) : 0;
+    return `<div class="box" style="grid-column:1/-1;margin:0"><b>${E(sideLabel(cat))}</b>: ${ts.length} table${ts.length === 1 ? '' : 's'}${need ? ' of ' + need + ' needed' : ''} \u00b7 <b>${n}</b> guests${want ? ' of ' + want + ' \u00b7 <b>' + Math.max(0, want - n) + '</b> still to come' : ''} \u00b7 ${Math.max(0, seats - n)} seats free</div>`;
+  }
+
   function renderGuests() {
     if (cat === 'form') return renderFormGuests();
+    if (cat === 'groom' || cat === 'bride') return renderSideGuests();
     if (cat === 'cards') return renderCardTables();
     let list = rsvps();
     const f = S.filter;
@@ -444,6 +464,7 @@
     if (cat === 'rsvp') list = list.filter(t => !locked(t.id));
     else if (cat === 'cards') list = list.filter(t => hasPasses(t.id));
     else if (cat === 'form') list = list.filter(t => formList(t.id).length);
+    else if (cat === 'groom' || cat === 'bride') list = list.filter(t => t.side === cat);
     [...pick].forEach(id => { if (!S.tables.some(t => same(t.id, id))) pick.delete(id); });
     const extra = cat === 'all' || cat === 'form' ? d.unlinked.map(u =>
       `<div class="sb-t"><div class="sb-th"><div><b>${E(u.name)}</b></div>${DONE}</div><div class="sb-cnt">From the celebrant's form. Open the Hall map tab to add it to your table list.</div>
@@ -453,7 +474,7 @@
       <button class="btn btn-line btn-sm" type="button" data-tsel="empty">Select empty tables</button>
       <button class="btn btn-line btn-sm" type="button" data-tsel="none">Clear</button>
       <button class="btn btn-sm" style="border:1px solid var(--bad);color:var(--bad)" type="button" data-tsel="del"${pick.size ? '' : ' disabled'}>Delete selected (${pick.size})</button></div>`;
-    $('#sbTables').innerHTML = bar + (list.length || extra ? list.map(t => tableCard(t, gs)).join('') + extra
+    $('#sbTables').innerHTML = sideSummary() + bar + (list.length || extra ? list.map(t => tableCard(t, gs)).join('') + extra
       : '<div class="sb-empty">No tables for this view yet.</div>');
   }
 

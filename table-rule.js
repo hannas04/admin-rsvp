@@ -16,7 +16,12 @@
 
   const total = () => Math.max(0, Math.floor(+get(totalKey(evId())) || 0));
   const per = () => Math.max(0, Math.min(60, Math.floor(+get(perKey(evId())) || 0)));   // 0 = no rule yet
-  const needed = () => (total() && per() ? Math.ceil(total() / per()) : 0);             // 0 = no limit
+  const wedKey = id => 'wed-rule-v1-' + id;
+  const wed = () => { try { const d = JSON.parse(get(wedKey(evId())) || 'null'); return d && d.on ? { on: true, groom: Math.max(0, Math.floor(+d.groom) || 0), bride: Math.max(0, Math.floor(+d.bride) || 0) } : { on: false, groom: 0, bride: 0 }; } catch (e) { return { on: false, groom: 0, bride: 0 }; } };
+  const sideNeeded = s => { const w = wed(), n = s === 'groom' ? w.groom : s === 'bride' ? w.bride : 0; return n && per() ? Math.ceil(n / per()) : 0; };
+  const needed = () => (wed().on && wed().groom + wed().bride > 0 && per()
+    ? sideNeeded('groom') + sideNeeded('bride')
+    : (total() && per() ? Math.ceil(total() / per()) : 0));
 
   /* passes made from the celebrant's form are saved as cards with an FM- batch name */
   const isFormPass = r => !!r && r.source === 'batch' && /^FM-/.test(String(r.batch_label || ''));
@@ -30,13 +35,18 @@
       (formGuests || []).filter(g => String(g.name || '').trim() && !rsvpNames.has(low(g.name))).reduce((s, g) => s + 1 + (+g.plus || 0), 0);
   }
 
-  async function save(t, p) {
+  async function save(t, p, w) {
     const id = evId(); if (!id) return false;
+    if (w) {
+      const g = Math.max(0, Math.floor(+w.groom) || 0), b = Math.max(0, Math.floor(+w.bride) || 0);
+      set(wedKey(id), JSON.stringify(w.on ? { on: true, groom: g, bride: b } : { on: false, groom: 0, bride: 0 }));
+      if (w.on && g + b > 0) t = g + b;
+    } else if (wed().on && wed().groom + wed().bride > 0) t = wed().groom + wed().bride;
     set(totalKey(id), String(Math.max(0, Math.floor(+t) || 0)));
     set(perKey(id), String(Math.max(0, Math.min(60, Math.floor(+p) || 0))));
     changed();
     try {
-      const { error } = await sb.from('event_invoices').upsert({ event_id: EV.id, kind: KIND, data: { total: total(), per: per() }, updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' });
+      const { error } = await sb.from('event_invoices').upsert({ event_id: EV.id, kind: KIND, data: { total: total(), per: per(), wed: wed() }, updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' });
       synced = !error;
     } catch (e) { synced = false; }
     changed();
@@ -48,9 +58,10 @@
       const { data, error } = await sb.from('event_invoices').select('data').eq('event_id', EV.id).eq('kind', KIND);
       if (error || evId() !== id) return;
       const d = data && data[0] && data[0].data; if (!d) return;
-      const before = total() + '|' + per();
+      const before = total() + '|' + per() + '|' + JSON.stringify(wed());
       set(totalKey(id), String(+d.total || 0)); set(perKey(id), String(+d.per || 0));
-      if (before !== total() + '|' + per()) changed();
+      if (d.wed) set(wedKey(id), JSON.stringify(d.wed));
+      if (before !== total() + '|' + per() + '|' + JSON.stringify(wed())) changed();
     } catch (e) { /* keep the copy on this device */ }
   }
   setInterval(() => { const id = evId(); if (id && id !== pulled) { pulled = id; pull(); } }, 1500);
@@ -69,9 +80,14 @@
       if (error || !data) return stop('Could not check the table limit. Try again.');
       const room = Math.max(0, needed() - (data.tables || []).length);
       if (adding > room) return stop(total() + ' guests need only ' + needed() + ' tables (' + room + ' left to make). Increase the total guests on Overview to add more.');
+      const sd = args.p_side;
+      if (wed().on && (sd === 'groom' || sd === 'bride') && sideNeeded(sd)) {
+        const have = (data.tables || []).filter(t => t.side === sd).length;
+        if (adding > Math.max(0, sideNeeded(sd) - have)) return stop('This side needs only ' + sideNeeded(sd) + ' tables for its guests and ' + have + ' already exist. Change the guest numbers on Overview to add more.');
+      }
       return baseRpc(name, args, opts);
     })();
   };
 
-  window.RULE = { total, per, needed, save, pull, isFormPass, passLabel, headcount, synced: () => synced };
+  window.RULE = { total, per, needed, wed, sideNeeded, save, pull, isFormPass, passLabel, headcount, synced: () => synced };
 })();

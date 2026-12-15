@@ -80,6 +80,12 @@ const loadScript = (src) => new Promise((resolve, reject) => {
     box.innerHTML = `<img src="${url}" alt="Your wedding pass"><br>
       <a class="b" href="${url}" download="${filename}-wedding-pass.png">Download pass</a>
       <small>${designWarning || 'If it opens as a picture, press and hold it to save.'}</small>`;
+    const { data: info } = await sb.rpc('form_pass_info', { p_code: code });
+    if (info && info.phone) {
+      const p = document.createElement('small');
+      p.textContent = 'WhatsApp: ' + info.phone + (info.table ? ' · Table: ' + info.table : '');
+      box.appendChild(p);
+    }
   } catch (e) {
     say('Problem: ' + (e.message || e));
   }

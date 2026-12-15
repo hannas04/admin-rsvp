@@ -72,7 +72,7 @@
     const n = { v: 2, w: clamp(num(L.w, 30), 6, 100), h: clamp(num(L.h, 20), 6, 100), ceil: clamp(num(L.ceil, 4), 2, 20), step: clamp(num(L.step, 0.7), 0.4, 1),
       floor: col(L.floor, '#c9a57b'), floorStyle: FLOORS[L.floorStyle] ? L.floorStyle : 'wood', wall: col(L.wall, '#4a3640'), p1: col(L.p1, '#1a73e8'), p2: col(L.p2, '#7c3aed'),
       chair: CHAIRS[L.chair] ? L.chair : 'gold', cloth: col(L.cloth, '#fffaf5'), flower: FLOWERS[L.flower] ? L.flower : 'rose', fc: col(L.fc, '#e0567f'),
-      grid: L.grid === true, snap: L.snap !== false, measure: L.measure === true, items: [] };
+      grid: L.grid === true, snap: L.snap !== false, measure: L.measure === true, groomRight: L.groomRight !== false, items: [] };
     (Array.isArray(L.items) ? L.items : []).slice(0, 400).forEach((r, i) => {
       if (!r || typeof r !== 'object') return;
       const savedType = String(r.type || '');
@@ -472,7 +472,7 @@
     d = d && typeof d === 'object' ? d : {};
     const str = (v, n) => String(v ?? '').slice(0, n);
     return {
-      tables: (Array.isArray(d.tables) ? d.tables : []).slice(0, 200).filter(t => t && t.k).map(t => ({ k: str(t.k, 40), tid: str(t.tid, 60), name: str(t.name, 40), seats: clamp(Math.round(num(t.seats, 8)), 1, 60) })),
+      tables: (Array.isArray(d.tables) ? d.tables : []).slice(0, 200).filter(t => t && t.k).map(t => ({ k: str(t.k, 40), tid: str(t.tid, 60), name: str(t.name, 40), seats: clamp(Math.round(num(t.seats, 8)), 1, 60), side: t.side === 'groom' || t.side === 'bride' ? t.side : '' })),
       guests: (Array.isArray(d.guests) ? d.guests : []).slice(0, 3000).filter(g => g && g.k).map(g => ({ k: str(g.k, 40), t: str(g.t, 40), name: str(g.name, 60), phone: str(g.phone, 20), plus: clamp(Math.round(num(g.plus, 0)), 0, 20), note: str(g.note, 80) }))
     };
   }
