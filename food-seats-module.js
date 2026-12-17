@@ -22,6 +22,7 @@
   const offline = () => typeof OFFLINE !== 'undefined' && OFFLINE;
   const arr = x => Array.isArray(x) ? x : [];
   const tlabel = t => t.name || 'Table ' + t.no;
+  const mark = t => (t && window.SIDES ? SIDES.dot(t.side) : '');
   const fmt = c => String(c || '').replace(/^(.{5})(.*)$/, '$1-$2');
   const seatLabel = s => s.spare ? 'Spare ' + (s.seat_no - 100) : 'Seat ' + s.seat_no;
   const seatLink = s => FOOD_PAGE + '?e=' + encodeURIComponent(evo().slug) + '&k=' + s.code;
@@ -127,7 +128,7 @@
         sb.rpc('food_admin_orders', { p_event: id })]);
       if (my !== seq || eid() !== id) return;
       if (st.error) throw new Error('Could not load the tables: ' + st.error.message);
-      tables = arr(st.data && st.data.tables).map(x => ({ id: String(x.id), no: +x.no || 0, name: x.name || '', seats: +x.seats || 0 })).sort((a, b) => a.no - b.no);
+      tables = SIDES.apply(arr(st.data && st.data.tables), await SIDES.sheet(evo().id)).map(x => ({ id: String(x.id), no: +x.no || 0, name: x.name || '', seats: +x.seats || 0, side: x.side || '' })).sort((a, b) => a.no - b.no);
       seats = arr(se); waiters = arr(wa);
       orders = od.error ? [] : arr(od.data);
       byRef = new Map(orders.map(o => [o.ref, o]));
@@ -193,7 +194,7 @@
     else if (missing.length) h += `<div class="wt-warn">${missing.length} table${missing.length > 1 ? 's need' : ' needs'} codes: ${E(missing.map(tlabel).join(', '))}. Press "Create / update seat codes".</div>`;
     h += tables.map(t => {
       const ss = seatsOf(t.id), w = waiterOf(t.id), ord = ss.filter(s => s.ordered_ref).length;
-      return `<details data-tid="${E(t.id)}"${openTables.has(t.id) ? ' open' : ''}><summary><span><b>${E(tlabel(t))}</b> <span class="muted">\u00b7 ${ord}/${ss.length} ordered</span></span>
+      return `<details data-tid="${E(t.id)}"${openTables.has(t.id) ? ' open' : ''}><summary><span>${mark(t)}<b>${E(tlabel(t))}</b> <span class="muted">\u00b7 ${ord}/${ss.length} ordered</span></span>
         <span class="wt-act">${w ? `<span class="pill ok">${E(w.name)}</span>` : '<span class="pill warn">No waiter</span>'}
         <button class="btn btn-line btn-sm" type="button" data-act="printtable" data-t="${E(t.id)}"${ss.length ? '' : ' disabled'}>Print cards</button>
         <button class="btn btn-line btn-sm" type="button" data-act="spare" data-t="${E(t.id)}"${ss.length ? '' : ' disabled'}>+ Spare seat</button></span></summary>
@@ -231,7 +232,7 @@
         <button class="btn btn-line btn-sm" type="button" data-act="wtoken" data-id="${E(w.id)}">New link</button>
         <button class="btn btn-line btn-sm" type="button" data-act="wdel" data-id="${E(w.id)}">Delete</button></div>
       <div class="wt-chips">${shown.map(t => { const mine = arr(w.tables).includes(t.id), o = !mine && waiterOf(t.id);
-        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}" data-act="wtable" data-id="${E(w.id)}" data-t="${E(t.id)}" title="${o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`; }).join('') || `<span class="muted">${wv ? 'This vendor has no tables yet. Assign them in Food \u2192 Vendors & tables.' : 'No tables yet.'}</span>`}</div></div>`;
+        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}" data-act="wtable" data-id="${E(w.id)}" data-t="${E(t.id)}" title="${o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${mark(t)}${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`; }).join('') || `<span class="muted">${wv ? 'This vendor has no tables yet. Assign them in Food \u2192 Vendors & tables.' : 'No tables yet.'}</span>`}</div></div>`;
     }).join('');
     if (!waiters.length) h += '<div class="box wt-box muted">No waiters yet. Press <b>+ Add waiter</b>.</div>';
     $('#wtP-waiters').innerHTML = h;
@@ -253,7 +254,7 @@
       <div class="wt-chips">${ids.map(id => {
         const t = tables.find(x => x.id === id); if (!t) return '';
         const mine = arr(w.tables).includes(id), o = !mine && waiterOf(id), foreign = !vtIds.has(id);
-        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}"${foreign ? ' style="border-color:var(--bad);color:var(--bad)"' : ''} data-act="wtable" data-id="${E(w.id)}" data-t="${E(id)}" title="${foreign ? 'Not this vendor\'s table. Click to remove.' : o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`;
+        return `<button type="button" class="wt-chip${mine ? ' on' : o ? ' oth' : ''}"${foreign ? ' style="border-color:var(--bad);color:var(--bad)"' : ''} data-act="wtable" data-id="${E(w.id)}" data-t="${E(id)}" title="${foreign ? 'Not this vendor\'s table. Click to remove.' : o ? 'Now with ' + E(o.name) + '. Click to move it here.' : ''}">${mark(t)}${E(tlabel(t))}${o ? ' \u00b7 ' + E(o.name) : ''}</button>`;
       }).join('') || '<span class="muted">No tables to give yet.</span>'}</div></div>`;
   }
 
@@ -278,7 +279,7 @@
           <div class="wt-act"><button class="btn btn-line btn-sm" type="button" data-act="vqr" data-v="${E(v.id)}"${ws.length ? '' : ' disabled'}>Download waiter QR codes (PDF)</button>
           <button class="btn btn-acc btn-sm" type="button" data-act="addwv" data-v="${E(v.id)}">+ Add waiter</button></div></div>
         ${vt.length ? `<div class="wt-chips" style="margin:0 0 12px">${vt.map(t => { const w = waiterOf(t.id);
-          return w ? `<span class="pill ok">${E(tlabel(t))} \u00b7 ${E(w.name)}</span>` : `<span class="pill bad">${E(tlabel(t))} \u00b7 NO WAITER</span>`; }).join('')}</div>`
+          return w ? `<span class="pill ok">${mark(t)}${E(tlabel(t))} \u00b7 ${E(w.name)}</span>` : `<span class="pill bad">${mark(t)}${E(tlabel(t))} \u00b7 NO WAITER</span>`; }).join('')}</div>`
           : '<div class="wt-warn">This vendor has no tables yet. Assign them in Food \u2192 Vendors &amp; tables.</div>'}
         ${ws.map(w => waiterCard(w, vt)).join('') || (vt.length ? '<p class="muted">No waiters yet. Press <b>+ Add waiter</b>.</p>' : '')}</div>`;
     });
@@ -299,7 +300,7 @@
       ${card('Delivered', all.delivered, 'confirmed by waiters')}${card('Left to deliver', all.todo, 'ordered, not yet at the table', 1)}</div>`;
     if (un.length && waiters.length) h += `<div class="wt-warn">${un.length} table${un.length > 1 ? 's have' : ' has'} no waiter: ${E(un.map(tlabel).join(', '))}</div>`;
     const row = (name, tablesTxt, a, extra) => `<tr><td><b>${name}</b></td><td class="muted">${tablesTxt}</td><td>${a.ordered} / ${a.seats}</td><td>${a.nw}</td><td>${a.prep}</td><td>${a.served}</td><td>${a.delivered}</td><td><b>${a.todo}</b></td><td>${extra || ''}</td></tr>`;
-    const rows = waiters.map(w => row(E(w.name) + ' ' + vPill(vOfWaiter(w)) + (w.active ? '' : ' <span class="pill bad">off</span>'), arr(w.tables).map(id => { const t = tables.find(x => x.id === id); return t ? E(tlabel(t)) : ''; }).filter(Boolean).join(', ') || '\u2014', agg(arr(w.tables)), `<button class="btn btn-line btn-sm" type="button" data-act="wfilter" data-id="${E(w.id)}">View</button>`));
+    const rows = waiters.map(w => row(E(w.name) + ' ' + vPill(vOfWaiter(w)) + (w.active ? '' : ' <span class="pill bad">off</span>'), arr(w.tables).map(id => { const t = tables.find(x => x.id === id); return t ? mark(t) + E(tlabel(t)) : ''; }).filter(Boolean).join(', ') || '\u2014', agg(arr(w.tables)), `<button class="btn btn-line btn-sm" type="button" data-act="wfilter" data-id="${E(w.id)}">View</button>`));
     if (un.length) rows.push(row('No waiter', E(un.map(tlabel).join(', ')), agg(un.map(t => t.id)), `<button class="btn btn-line btn-sm" type="button" data-act="wfilter" data-id="none">View</button>`));
     h += `<div class="box wt-box"><h3>Waiter by waiter</h3><div class="tw"><table style="min-width:760px"><thead><tr><th>Waiter</th><th>Tables</th><th>Ordered</th><th>New</th><th>Preparing</th><th>Kitchen served</th><th>Delivered</th><th>To deliver</th><th></th></tr></thead>
       <tbody>${rows.join('') || '<tr><td colspan="9" class="empty">Add waiters in the Waiters tab.</td></tr>'}</tbody></table></div></div>`;
@@ -317,7 +318,7 @@
     const blocks = mineT.map(t => {
       const rs = seatsOf(t.id).filter(ok); if (!rs.length) return '';
       const w = waiterOf(t.id);
-      return `<div class="wt-tbl"><div class="wt-th"><span><b>${E(tlabel(t))}</b> ${w ? `<span class="pill ok">${E(w.name)}</span>` : '<span class="pill warn">No waiter</span>'}</span><span class="muted">${rs.length} shown</span></div>
+      return `<div class="wt-tbl"><div class="wt-th"><span>${mark(t)}<b>${E(tlabel(t))}</b> ${w ? `<span class="pill ok">${E(w.name)}</span>` : '<span class="pill warn">No waiter</span>'}</span><span class="muted">${rs.length} shown</span></div>
         ${rs.map(s => { const o = byRef.get(s.ordered_ref);
           return s.ordered_ref ? `<div class="wt-o${s.delivered_at ? ' done' : ''}"><b>${E(seatLabel(s))}</b><div><b>${E(s.ordered_name)}</b><small>${arr(o && o.items).map(i => E(i.name)).join(' \u00b7 ') || E(s.ordered_ref)}</small>${s.ordered_note ? `<small><i>Note: ${E(s.ordered_note)}</i></small>` : ''}<small>${E(s.ordered_ref)} \u00b7 ${E(hhmm(s.ordered_at))}</small></div>
             <div class="wt-pills">${pillK(kitchen(s))}${s.delivered_at ? `<span class="pill ok">Delivered ${E(hhmm(s.delivered_at))}</span>` : ''}</div></div>`
@@ -347,11 +348,11 @@
     if (!w) return say('Your browser blocked the print window. Allow pop-ups and try again.');
     const cards = list.map(s => {
       const q = qrcode(0, 'M'); q.addData(seatLink(s)); q.make();
-      return `<div class="c"><div class="ev">${E(evo().title)}</div><div class="tb">${E(s.table_name || 'Table ' + s.table_no)}</div><div class="st">${E(seatLabel(s))}</div>
+      return `<div class="c"><div class="ev">${E(evo().title)}</div><div class="tb">${mark(tables.find(t => t.id === s.table_id))}${E(s.table_name || 'Table ' + s.table_no)}</div><div class="st">${E(seatLabel(s))}</div>
         <img src="${q.createDataURL(4, 2)}" alt=""><div class="cd">${E(fmt(s.code))}</div><div class="ft">Scan to order your food<br>This card is for this seat only</div></div>`;
     }).join('');
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Seat cards</title><style>
-      @page{size:A4;margin:8mm}body{margin:0;font-family:Arial,sans-serif;color:#2a1620}
+      @page{size:A4;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Arial,sans-serif;color:#2a1620}
       .bar{padding:10px 14px;background:#fff1f6;display:flex;gap:10px;align-items:center;justify-content:space-between}.bar button{padding:8px 16px;border:0;border-radius:99px;background:#d6407a;color:#fff;font-weight:700;cursor:pointer}
       .g{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm;padding:3mm}
       .c{border:1.5px dashed #c9a0b3;border-radius:3mm;padding:3mm;text-align:center;break-inside:avoid;page-break-inside:avoid}
