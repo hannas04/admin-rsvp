@@ -99,9 +99,22 @@
   const COLOR = { groom: '#2563eb', bride: '#ec4899' };
   let last = null, lastEv = '';
 
+  const isWed = {};
+  const wedding = () => typeof EV !== 'undefined' && EV && isWed[String(EV.id)] === true;
+  const rpcNow = sb.rpc.bind(sb);
+  sb.rpc = function (name, args, opts) {
+    const call = rpcNow(name, args, opts);
+    if (name !== 'seating_load') return call;
+    return Promise.resolve(call).then(res => {
+      if (res && res.data) isWed[String(args.p_event)] = !!(res.data.settings || {}).wedding;
+      return res;
+    });
+  };
+
   function of(t, doc) {
     if (!t) return '';
     if (ok(t.side)) return t.side;
+    if (!wedding()) return '';
     const name = low(t.name || 'Table ' + t.no);
     const cached = typeof EV !== 'undefined' && EV && String(EV.id) === lastEv ? last : null;
     const rows = (((doc || cached) || {}).tables || []).filter(x => ok(x.side));

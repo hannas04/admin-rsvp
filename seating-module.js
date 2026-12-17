@@ -205,7 +205,7 @@
     const d = { byId: {}, unlinked: [], loose: [], people: 0 };
     const rsvpNames = new Set(rsvps().map(g => low(g.name)));
     const list = S.sheet.guests.filter(g => String(g.name || '').trim())
-      .map(g => ({ t: g.t, name: g.name, n: 1 + (+g.plus || 0), dup: rsvpNames.has(low(g.name)) }));
+      .map(g => ({ t: g.t, name: g.name, phone: g.phone || '', n: 1 + (+g.plus || 0), dup: rsvpNames.has(low(g.name)) }));
     list.forEach(g => { if (!g.dup) d.people += g.n; });       // a name that also sent an RSVP is counted once
     const used = new Set();
     S.sheet.tables.forEach(st => {
@@ -383,15 +383,33 @@
   const DONE = '<span class="sb-sd groom">\u2713 Complete</span>';
   const readRow = (title, sub, extra) => `<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(title)}</b><small>${E(sub)}</small>${extra || ''}</div></div>`;
   const hit = (...v) => { const q = low(S.q); return !q || v.some(x => low(x).includes(q)); };
+  const tel = p => String(p || '').trim()
+    ? `<small style="display:block"><a href="tel:${E(String(p).replace(/[^+\d]/g, ''))}" draggable="false">\u260E ${E(p)}</a></small>`
+    : '<small style="display:block">No phone number</small>';
+  const sideHead = (title, list) => {
+    const people = list.reduce((s, g) => s + (g.dup ? 0 : g.n), 0), phones = list.filter(g => String(g.phone || '').trim()).length;
+    return `<div style="font-weight:700;margin-top:6px">${E(title)}<small class="muted" style="display:block">${list.length} name${list.length === 1 ? '' : 's'} \u00b7 ${people} ${people === 1 ? 'person' : 'people'} \u00b7 ${phones} with a phone number</small></div>`;
+  };
+  const formRow = (g, where) => readRow(g.name + (g.n > 1 ? ' +' + (g.n - 1) : ''), where + (g.dup ? ' \u00b7 also sent an RSVP, counted once' : ''), tel(g.phone));
+  function formEntries() {
+    const d = formData(), all = [];
+    S.tables.forEach(t => (d.byId[String(t.id)] || []).forEach(g => all.push({ g, side: t.side || '', where: tlabel(t) })));
+    d.unlinked.forEach(u => u.guests.forEach(g => all.push({ g, side: u.side || '', where: u.name + ' (not on your table list yet)' })));
+    d.loose.forEach(g => all.push({ g, side: '', where: 'No table chosen on the form' }));
+    return all;
+  }
 
   function renderFormGuests() {
-    const d = formData(), rows = [];
-    const add = (list, table, done) => list.forEach(g => {
-      if (hit(g.name, table)) rows.push(`<div class="sb-g" style="cursor:default"><div class="sb-gn"><b>${E(g.name)}${g.n > 1 ? ' +' + (g.n - 1) : ''}</b><small>${E(table)}${g.dup ? ' \u00b7 also sent an RSVP, counted once' : ''}</small></div>${done ? DONE : ''}</div>`);
+    const all = formEntries(), rows = [];
+    const groups = S.settings.wedding
+      ? [['groom', sideLabel('groom')], ['bride', sideLabel('bride')], ['', 'No side yet']]
+      : [[null, "Celebrant's guests"]];
+    groups.forEach(([side, title]) => {
+      const mine = all.filter(x => side === null || (x.side === 'groom' || x.side === 'bride' ? x.side : '') === side);
+      if (!mine.length) return;
+      const shown = mine.filter(x => hit(x.g.name, x.where, x.g.phone));
+      if (shown.length) rows.push(sideHead(title, mine.map(x => x.g)) + shown.map(x => formRow(x.g, x.where)).join(''));
     });
-    S.tables.forEach(t => add(d.byId[String(t.id)] || [], tlabel(t), true));
-    d.unlinked.forEach(u => add(u.guests, u.name + ' (not on your table list yet)', false));
-    add(d.loose, 'No table chosen on the form', false);
     $('#sbList').innerHTML = rows.join('') || '<div class="muted" style="padding:14px;text-align:center">No names from the celebrant\'s form yet.</div>';
   }
 
@@ -405,13 +423,17 @@
   }
 
   function renderSideGuests() {
-    const rows = [], d = formData();
+    const rows = [], mine = formEntries().filter(x => x.side === cat);
+    const shown = mine.filter(x => hit(x.g.name, x.where, x.g.phone));
+    if (shown.length) rows.push(sideHead(sideLabel(cat) + "\: celebrant's guests", mine.map(x => x.g)) + shown.map(x => formRow(x.g, x.where)).join(''));
+    const other = [];
     S.tables.filter(t => t.side === cat).forEach(t => {
-      formList(t.id).forEach(g => { if (hit(g.name, tlabel(t))) rows.push(readRow(g.name + (g.n > 1 ? ' +' + (g.n - 1) : ''), tlabel(t) + " \u00b7 celebrant's form")); });
-      const p = passes(t.id); if (p && hit(tlabel(t))) rows.push(readRow(tlabel(t), p + ' table-card passes'));
-      rsvps().filter(g => g.table_id && same(g.table_id, t.id)).sort(byName).forEach(g => { if (hit(g.name, tlabel(t))) rows.push(readRow(g.name + (party(g) > 1 ? ' +' + (party(g) - 1) : ''), tlabel(t) + ' \u00b7 RSVP')); });
+      const p = passes(t.id); if (p && hit(tlabel(t))) other.push(readRow(tlabel(t), p + ' table-card passes'));
+      rsvps().filter(g => g.table_id && same(g.table_id, t.id)).sort(byName).forEach(g => {
+        if (hit(g.name, tlabel(t), g.phone)) other.push(readRow(g.name + (party(g) > 1 ? ' +' + (party(g) - 1) : ''), tlabel(t) + ' \u00b7 RSVP', tel(g.phone)));
+      });
     });
-    d.unlinked.filter(u => u.side === cat).forEach(u => u.guests.forEach(g => { if (hit(g.name, u.name)) rows.push(readRow(g.name + (g.n > 1 ? ' +' + (g.n - 1) : ''), u.name + " \u00b7 celebrant's form")); }));
+    if (other.length) rows.push('<div style="font-weight:700;margin-top:6px">RSVP and table cards</div>' + other.join(''));
     $('#sbList').innerHTML = rows.join('') || '<div class="muted" style="padding:14px;text-align:center">No guests on this side yet.</div>';
   }
   function sideSummary() {
@@ -446,7 +468,7 @@
     const cls = u > t.seats ? 'bad' : done ? '' : u === t.seats ? 'full' : '';
     const info = [p ? p + ' table-card passes' : '', fl.length ? formPeople(t.id) + " from the celebrant's form" : '',
       done ? t.seats + ' seats' : u + ' / ' + t.seats + ' seats'].filter(Boolean).join(' \u00b7 ') + (u > t.seats ? ' \u00b7 over capacity' : '');
-    const chips = fl.map(g => `<span class="sb-c">${E(g.name)}${g.n > 1 ? ` <em>\u00d7${g.n}</em>` : ''}</span>`).join('') +
+    const chips = fl.map(g => `<span class="sb-c">${E(g.name)}${g.n > 1 ? ` <em>\u00d7${g.n}</em>` : ''}${g.phone ? ` <em>${E(g.phone)}</em>` : ''}</span>`).join('') +
       (p ? `<span class="sb-c">Table cards <em>\u00d7${p}</em></span>` : '') +
       here.map(g => {
         const mism = S.settings.wedding && t.side && g.side && g.side !== t.side;
