@@ -202,6 +202,8 @@
   /* keep the table items in step with the Seating tab (names, seats, side) and drop deleted tables */
   function syncTables() {
     if (!L || !tablesOk) return;
+    tables = SIDES.apply(tables, sh && sheetOn() ? sh.doc : null);
+    L.wed = !!wedSet.wedding; L.groomLabel = wedSet.groom_label; L.brideLabel = wedSet.bride_label;
     const m = new Map(tables.map(t => [String(t.id), t]));
     L.items = L.items.filter(i => i.type !== 'table' || m.has(i.tableId));
     L.items.forEach(i => { if (i.type !== 'table') return; const t = m.get(i.tableId); i.label = tlabel(t); i.seats = +t.seats || 0; i.side = t.side || ''; });
@@ -227,7 +229,7 @@
   function placeTable(t, x, y) {
     const shape = t.shape === 'long' ? 'rect' : t.shape === 'head' ? 'head' : 'round', z = HALL.tableSize(shape, t.seats);
     const it = HALL.norm({ w: L.w, h: L.h, items: [{ id: newId(), type: 'table', tableId: String(t.id), label: tlabel(t), seats: +t.seats || 0, side: t.side || '', shape, x, y, w: z.w, h: z.h }] }).items[0];
-    L.items.push(it); return it;
+    L.items.push(it); HALL.keepSide(L, it); return it;
   }
 
   /* ---------- drawing ---------- */
@@ -313,7 +315,33 @@
     if (error) return say(error.message);
     g.table_id = tid; renderAll(); say(g.name + ' seated');
   });
-  function renderAll() { if (!L) return; renderSettings(); renderCanvas(); renderInsp(); renderTables(); renderList(); setDirty(dirty); }
+  function renderAll() { if (!L) return; renderSettings(); renderCanvas(); renderInsp(); renderTables(); renderList(); renderCap(); setDirty(dirty); }
+
+  const capInput = () => ({ per: RULE.per() || 10, want: { groom: RULE.sideNeeded('groom'), bride: RULE.sideNeeded('bride'), total: RULE.needed() } });
+  function renderCap() {
+    if (!L) return;
+    let box = $('#hmCap');
+    if (!box) { box = document.createElement('div'); box.id = 'hmCap'; box.className = 'box'; box.style.marginBottom = '14px'; $('#hmQr').after(box); }
+    const o = capInput(), need = HALL.sizeNeeded(L, o), has = HALL.holds(L, o), per = o.per, w = RULE.wed();
+    const mine = L.items.filter(i => i.type === 'table'), wrong = mine.filter(i => HALL.wrongSide(L, i)).length;
+    let rows = '';
+    if (L.wed) {
+      const line = (s, guests) => {
+        const isLeft = (s === 'groom') === (L.groomRight !== true), have = mine.filter(i => i.side === s).length, n = Math.max(have, o.want[s] || 0);
+        return '<p>' + SIDES.dot(s) + '<b>' + E(sideName(s)) + '</b> (' + (isLeft ? 'LEFT' : 'RIGHT') + ' of the carpet): ' + (guests ? guests + ' guests, ' : '') + n + ' tables needed, ' + have + ' on the map, room for ' + (isLeft ? has.left : has.right) + '.</p>';
+      };
+      const none = mine.filter(i => i.side !== 'groom' && i.side !== 'bride').length;
+      rows = line('groom', w.groom) + line('bride', w.bride) + (none ? '<p class="hm-over">' + none + ' table(s) have no side yet. Choose it in the Seating tab.</p>' : '');
+    } else {
+      rows = '<p>' + Math.max(mine.length, o.want.total || 0) + ' tables needed, ' + mine.length + ' on the map, room for ' + (has.left + has.right) + ' (about ' + (has.left + has.right) * per + ' guests).</p>';
+    }
+    const small = need && (need.w > L.w || need.h > L.h);
+    box.innerHTML = '<h3>Hall capacity (' + per + ' seats per table)</h3>' + rows +
+      '<p style="font-weight:600;margin-top:8px;color:' + (!need || small ? 'var(--bad)' : 'var(--ok)') + '">' + (!need ? 'Too many tables for a 100 m hall. Use bigger tables or split the event.' : 'Needs about ' + need.w + ' m wide × ' + need.h + ' m long. Your hall on the map is ' + L.w + ' × ' + L.h + ' m.') + '</p>' +
+      (wrong ? '<p class="hm-over">' + wrong + ' table(s) are on the wrong side of the carpet.</p>' : '') +
+      '<button class="btn btn-acc btn-sm" type="button" data-hm="sidesplit" style="margin-top:8px">Arrange tables' + (L.wed ? ' by side' : '') + '</button>';
+  }
+  document.addEventListener('rulechange', () => { if (!sec.hidden) renderCap(); });
 
   /* ---------- load / save ---------- */
   async function loadHall(quiet) {
@@ -344,7 +372,7 @@
       const { data, error } = await sb.rpc('seating_load', { p_event: e.id });
       if (error || !data || !evo() || String(evo().id) !== String(e.id)) return;
       const before = JSON.stringify([tables, wedSet]);
-      tablesOk = true; tables = data.tables || [];
+      tablesOk = true; tables = SIDES.apply(data.tables || [], sh && sheetOn() ? sh.doc : null);
       if (data.settings) wedSet = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings);
       if (JSON.stringify([tables, wedSet]) !== before) { syncTables(); const n = autoPlace(); renderAll(); if (n) msg(placedNote(n)); }
     } catch (x) {
@@ -445,7 +473,7 @@
     if (!L) return;
     const fresh = newTables().map(t => t.k).join(',');
     if (fresh && fresh !== autoTried && !sheetBusy) { autoTried = fresh; makeTables(); return; }
-    if (!drag) { renderCanvas(); renderTables(); if (!$('#hmInsp').contains(document.activeElement)) renderInsp(); }
+    if (!drag) { syncTables(); renderCanvas(); renderTables(); if (!$('#hmInsp').contains(document.activeElement)) renderInsp(); }
     const typingNew = $$('#hmList [data-new], #hmList #hmTName').some(i => i.value);
     if (!typingNew && (!$('#hmList').contains(document.activeElement) || document.activeElement.tagName === 'BUTTON')) renderList();
   }
@@ -848,7 +876,11 @@
     } else if (a === 'placeall') { remember(); placeAll(); sel = null; }
     else if (a === 'styleall') { remember(); L.items.forEach(i => { if (i.type === 'table') Object.assign(i, { color: '', chair: '', flower: '', fc: '' }); }); }
     else if (a === 'flipsides') { remember(); L.groomRight = L.groomRight === false; L.items.forEach(i => { if (i.type === 'table' && (i.side === 'groom' || i.side === 'bride')) { i.x = clamp(L.w - i.x, 0, L.w); i.rot = (360 - (i.rot || 0)) % 360; } }); }
-    else if (a === 'sidesplit') { remember(); L.items = L.items.filter(i => !(i.type === 'table' && (i.side === 'groom' || i.side === 'bride'))); placeAll(); sel = null; }
+    else if (a === 'sidesplit') {
+      remember(); sel = null; placeAll();
+      if (HALL.arrange(L, capInput())) msg('Tables arranged. Check the map, then press Save hall map. Undo puts it back.');
+      else msg('These tables cannot fit in a 100 m hall.');
+    }
     else if (!it) return;
     else if (a === 'rot') { remember(); it.rot = (Math.round(it.rot) + 15) % 360; }
     else if (a === 'resetstyle') { remember(); Object.assign(it, { color: '', chair: '', flower: '', fc: '' }); }
@@ -901,6 +933,7 @@
     const p = wpt(e); let x = p.x + drag.ox, y = p.y + drag.oy;
     if (L.snap) { x = Math.round(x * 4) / 4; y = Math.round(y * 4) / 4; }
     it.x = clamp(x, 0, L.w); it.y = clamp(y, 0, L.h); drag.moved = true;
+    HALL.keepSide(L, it);
     const g = stage.querySelector('[data-id="' + (window.CSS && CSS.escape ? CSS.escape(drag.id) : drag.id) + '"]');
     if (g) g.setAttribute('transform', HALL.tf(it));
   });
@@ -912,7 +945,7 @@
     const it = cur(); if (!it) return;
     const k = e.key, step = e.shiftKey ? 1 : 0.25;
     if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); remember(); L.items = L.items.filter(i => i !== it); sel = null; }
-    else if (k.startsWith('Arrow')) { e.preventDefault(); remember('arrow' + sel); it.x = clamp(it.x + (k === 'ArrowRight' ? step : k === 'ArrowLeft' ? -step : 0), 0, L.w); it.y = clamp(it.y + (k === 'ArrowDown' ? step : k === 'ArrowUp' ? -step : 0), 0, L.h); }
+    else if (k.startsWith('Arrow')) { e.preventDefault(); remember('arrow' + sel); it.x = clamp(it.x + (k === 'ArrowRight' ? step : k === 'ArrowLeft' ? -step : 0), 0, L.w); it.y = clamp(it.y + (k === 'ArrowDown' ? step : k === 'ArrowUp' ? -step : 0), 0, L.h); HALL.keepSide(L, it); }
     else return;
     setDirty(); renderAll();
   });

@@ -78,7 +78,7 @@
         <button class="btn btn-line btn-sm" type="button" data-tn="none">Clear</button>
         <button class="btn btn-sm" style="border:1px solid var(--bad);color:var(--bad)" type="button" data-tn="del"${pickedDel.size ? '' : ' disabled'}>Delete selected (${pickedDel.size})</button></div>
       <div class="tw"><table style="min-width:0"><thead><tr><th></th><th>Table</th>${set.wedding ? '<th>Side</th>' : ''}<th>Seats</th><th>Seated</th></tr></thead><tbody>${
-      tables.map(t => `<tr><td><input type="checkbox" data-pick="${E(t.id)}"${pickedDel.has(String(t.id)) ? ' checked' : ''}></td><td><b>${E(tl(t))}</b></td>${set.wedding ? '<td class="muted">' + E(sideName(t.side)) + '</td>' : ''}<td>${t.seats}</td><td>${used[String(t.id)] || 0}</td></tr>`).join('')}</tbody></table></div>` : 'No tables yet.';
+      tables.map(t => `<tr><td><input type="checkbox" data-pick="${E(t.id)}"${pickedDel.has(String(t.id)) ? ' checked' : ''}></td><td><b>${E(tl(t))}</b></td>${set.wedding ? '<td class="muted">' + SIDES.dot(t.side) + E(sideName(t.side)) + '</td>' : ''}<td>${t.seats}</td><td>${used[String(t.id)] || 0}</td></tr>`).join('')}</tbody></table></div>` : 'No tables yet.';
     window.tnUsed = used;
     const tg = target(), left = tg - seats;
     let fx = '<h3>3. Create exactly the tables you still need</h3>';
@@ -103,7 +103,7 @@
     const { data, error } = await sb.rpc('seating_load', { p_event: ev.id });
     if (error) return msg(/function|does not exist/i.test(error.message) ? 'Run seating.sql in Supabase first.' : error.message);
     set = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
-    tables = (data.tables || []).slice().sort((a, b) => a.no - b.no);
+    tables = SIDES.apply(data.tables, await SIDES.sheet(ev.id)).sort((a, b) => a.no - b.no);
     if (tables.length) { try { localStorage.setItem('seating-mode-v1-' + ev.id, 'yes'); } catch (e) { /* storage blocked */ } }
     msg(''); paint();
   }

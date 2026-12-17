@@ -55,21 +55,31 @@
   const isCardTable = t => cardsAt(t).length > 0;
   const isFree = t => !isCardTable(t) && !rsvpAt(t).length && !formTables.has(String(t.id));
 
+  let view = 'all';
   function paint() {
     $('#tcSideW').hidden = !set.wedding;
     const so = $('#tcSide').options; so[1].textContent = sideName('groom'); so[2].textContent = sideName('bride');
     const sn = $('#tcSeatsN'); if (RULE.per()) sn.value = RULE.per(); sn.readOnly = !!RULE.per();
     const list = tables.filter(isCardTable), free = tables.filter(isFree);
-    const total = list.reduce((s, t) => s + cardsAt(t).length, 0);
-    $('#tcList').innerHTML = list.length
-      ? `<p style="margin-bottom:10px;font-weight:600">${list.length} table${list.length === 1 ? '' : 's'} \u00b7 ${total} gate passes</p>
-        <div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th><th>Passes</th><th>Status</th></tr></thead><tbody>${list.map(t => {
-          const n = cardsAt(t).reduce((s, g) => s + people(g), 0), short = (+t.seats || 0) - n;
-          return `<tr><td><b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${t.seats}</td><td>${n}</td><td>${short > 0
-            ? `<button class="btn btn-line btn-sm" type="button" data-finish="${E(t.id)}">Make ${short} missing</button>` : '<span class="pill ok">\u2713 Complete</span>'}</td></tr>`;
-        }).join('')}</tbody></table></div>
-        <button class="btn btn-acc" type="button" data-zip style="margin-top:12px">Download ZIP of all table cards</button>`
-      : 'No table cards yet. Make them above.';
+    const count = l => l.reduce((s, t) => s + cardsAt(t).length, 0);
+    if (!set.wedding) view = 'all';
+    const row = t => {
+      const n = cardsAt(t).reduce((s, g) => s + people(g), 0), short = (+t.seats || 0) - n;
+      return `<tr><td>${set.wedding ? SIDES.dot(t.side) : ''}<b>${E(tl(t))}</b></td><td class="muted">${E(sideName(t.side))}</td><td>${t.seats}</td><td>${n}</td><td>${short > 0
+        ? `<button class="btn btn-line btn-sm" type="button" data-finish="${E(t.id)}">Make ${short} missing</button>` : '<span class="pill ok">\u2713 Complete</span>'}</td></tr>`;
+    };
+    const block = (title, l, side) => `<h3 style="margin:16px 0 8px">${SIDES.dot(side)}${E(title)} \u00b7 ${l.length} table${l.length === 1 ? '' : 's'} \u00b7 ${count(l)} passes</h3>` +
+      (l.length ? `<div class="tw"><table style="min-width:0"><thead><tr><th>Table</th><th>Side</th><th>Seats</th><th>Passes</th><th>Status</th></tr></thead><tbody>${l.map(row).join('')}</tbody></table></div>` +
+        (side ? `<button class="btn btn-line btn-sm" type="button" data-zipside="${side}" style="margin-top:8px">Download ${E(sideName(side))} cards</button>` : '') : '<p class="muted">No table cards here yet.</p>');
+    let body = '';
+    if (set.wedding) {
+      body = '<div style="display:flex;flex-wrap:wrap;gap:8px">' + [['all', 'All'], ['groom', sideName('groom')], ['bride', sideName('bride')]].map(([k, l]) =>
+        `<button type="button" class="btn btn-sm ${view === k ? 'btn-acc' : 'btn-line'}" data-view="${k}">${SIDES.dot(k)}${E(l)}</button>`).join('') + '</div>';
+      ['groom', 'bride'].forEach(s => { if (view === 'all' || view === s) body += block(sideName(s), list.filter(t => t.side === s), s); });
+      const none = list.filter(t => !t.side);
+      if (view === 'all' && none.length) body += block('No side yet (choose it in the Seating tab)', none, '');
+    } else body = block('Tables', list, '');
+    $('#tcList').innerHTML = list.length ? body + '<div><button class="btn btn-acc" type="button" data-zip style="margin-top:14px">Download ZIP of all table cards</button></div>' : 'No table cards yet. Make them above.';
     const ticked = new Set($$('#tcFree input:checked').map(i => i.value));
     $('#tcFree').innerHTML = free.length
       ? free.map(t => `<label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" value="${E(t.id)}"${ticked.has(String(t.id)) ? ' checked' : ''}> ${E(tl(t))} <span class="muted">(${t.seats} seats)</span></label>`).join('') +
@@ -119,8 +129,8 @@
       const [rows, ft] = await Promise.all([batchRows(ev.id, COLS), formTableIds(ev.id, next)]);
       if (!evo() || evo().id !== ev.id) return;
       set = Object.assign({ wedding: false, groom_label: 'Groom', bride_label: 'Bride' }, data.settings || {});
-      tables = next; cards = rows; formTables = ft;
-      const s = JSON.stringify([next.map(t => [t.id, t.name, t.seats, t.side, cardsAt(t).length, rsvpAt(t).length, ft.has(String(t.id))]), set]);
+      tables = SIDES.apply(next, await SIDES.sheet(ev.id)); cards = rows; formTables = ft;
+      const s = JSON.stringify([tables.map(t => [t.id, t.name, t.seats, t.side, cardsAt(t).length, rsvpAt(t).length, ft.has(String(t.id))]), set]);
       if (s !== sig) { sig = s; paint(); }
       if (!quiet) msg('');
     } catch (e) { msg('Could not load tables: ' + (e.message || e)); }
@@ -158,6 +168,12 @@
     const name = tl(t);
     x.fillStyle = '#000'; fit(name, '700', 90, 30, 'Georgia, serif', W - 60); x.fillText(name, W / 2, oy + box + 90);
     x.font = '700 60px "Courier New", monospace'; x.fillText(code, W / 2, oy + box + 170);
+    if (set.wedding && t.side) {
+      const who = sideName(t.side).toUpperCase(); x.font = '700 36px Arial, sans-serif';
+      const wide = x.measureText(who).width;
+      x.fillText(who, W / 2 + 24, H - 28);
+      x.fillStyle = SIDES.COLOR[t.side]; x.beginPath(); x.arc(W / 2 - wide / 2 - 6, H - 40, 18, 0, Math.PI * 2); x.fill();
+    }
     return c;
   }
 
@@ -194,23 +210,23 @@
     }
   }
 
-  async function buildZip(ev, event) {
+  async function buildZip(ev, event, only) {
     await needZip();
     const rows = await batchRows(ev, COLS);
-    const byTable = new Map(tables.map(t => [String(t.id), t])), zip = new JSZip(), csv = ['table,seat,code'];
+    const byTable = new Map(SIDES.apply(tables).map(t => [String(t.id), t])), zip = new JSZip(), csv = ['table,seat,code'];
     const count = {}; let done = 0;
     for (const r of rows) {
-      const t = byTable.get(String(r.table_id)); if (!t || RULE.isFormPass(r)) continue;
+      const t = byTable.get(String(r.table_id)); if (!t || RULE.isFormPass(r) || (only && t.side !== only)) continue;
       const k = count[t.id] = (count[t.id] || 0) + 1;
       const c = passPng(t, r.ticket_code);
-      zip.file(fileOf(t) + '-seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
+      zip.file((set.wedding ? (t.side || 'no-side') + '/' : '') + fileOf(t) + '-seat-' + String(k).padStart(2, '0') + '.png', await toBlob(c));
       csv.push(['"' + tl(t).replace(/"/g, '""') + '"', k, r.ticket_code].join(','));
       c.width = c.height = 0; done++;
       if (done % 5 === 0) { msg('Drawing ' + done + ' passes...'); await pause(); }
     }
     if (!done) throw new Error('There are no table cards to download yet.');
     zip.file('passes.csv', csv.join('\r\n'));
-    const name = 'table-gate-passes-' + event.slug + '.zip';
+    const name = 'table-gate-passes-' + event.slug + (only ? '-' + only : '') + '.zip';
     saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true }), name);
     return 'Downloaded ' + name + ' with ' + done + ' passes.';
   }
@@ -266,6 +282,9 @@
   });
 
   sec.addEventListener('click', e => {
+    const v = e.target.closest('[data-view]'), z = e.target.closest('[data-zipside]');
+    if (v) { view = v.dataset.view; paint(); return; }
+    if (z) run((ev, event) => buildZip(ev, event, z.dataset.zipside));
     const finish = e.target.closest('[data-finish]');
     if (finish) {
       const t = tables.find(x => String(x.id) === finish.dataset.finish);

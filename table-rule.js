@@ -90,4 +90,44 @@
   };
 
   window.RULE = { total, per, needed, wed, sideNeeded, save, pull, isFormPass, passLabel, headcount, synced: () => synced };
+
+/* ===== one shared answer to "is this table groom or bride?" ===== */
+(function () {
+  'use strict';
+  const ok = s => s === 'groom' || s === 'bride';
+  const low = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const COLOR = { groom: '#2563eb', bride: '#ec4899' };
+  let last = null, lastEv = '';
+
+  function of(t, doc) {
+    if (!t) return '';
+    if (ok(t.side)) return t.side;
+    const name = low(t.name || 'Table ' + t.no);
+    const cached = typeof EV !== 'undefined' && EV && String(EV.id) === lastEv ? last : null;
+    const rows = (((doc || cached) || {}).tables || []).filter(x => ok(x.side));
+    const row = rows.find(x => x.tid && String(x.tid) === String(t.id)) || rows.find(x => low(x.name) === name);
+    if (row) return row.side;
+    const seen = new Set((typeof R !== 'undefined' && Array.isArray(R) ? R : [])
+      .filter(g => String(g.table_id) === String(t.id) && g.status === 'attending' && ok(g.side)).map(g => g.side));
+    if (seen.size === 1) return [...seen][0];
+    const g = /\bgroom/.test(name), b = /\bbride/.test(name);
+    return g === b ? '' : g ? 'groom' : 'bride';
+  }
+  const apply = (list, doc) => (list || []).map(t => {
+    const own = t.own !== undefined ? t.own : t.side;
+    return Object.assign({}, t, { own, side: of(Object.assign({}, t, { side: own }), doc) });
+  });
+  async function sheet(ev) {
+    try {
+      const { data, error } = await sb.rpc('sheet_admin_get', { p_event: ev });
+      if (error || !data) return null;
+      last = data.doc; lastEv = String(ev);
+      return data.doc;
+    } catch (e) { return null; }
+  }
+  const dot = s => ok(s) ? '<span style="display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:middle;background:' + COLOR[s] + '"></span>' : '';
+  const save = (ev, t, side) => sb.rpc('seating_save_table', { p_event: ev, p_id: t.id, p_name: t.name || '', p_seats: +t.seats, p_side: side, p_shape: t.shape || 'round' });
+
+  window.SIDES = { COLOR, of, apply, sheet, dot, save };
+})();
 })();

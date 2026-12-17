@@ -31,6 +31,7 @@
           (doc.guests || []).forEach(g => { if (g.name && g.name.trim()) sheetList.push({ name: low(g.name), n: 1 + (+g.plus || 0) }); });
         }
       }
+      tablesList = SIDES.apply(tablesList, sheetDoc);
     } catch (e) { /* keep the last numbers */ }
     busy = false; paint();
   }

@@ -72,7 +72,8 @@
     const n = { v: 2, w: clamp(num(L.w, 30), 6, 100), h: clamp(num(L.h, 20), 6, 100), ceil: clamp(num(L.ceil, 4), 2, 20), step: clamp(num(L.step, 0.7), 0.4, 1),
       floor: col(L.floor, '#c9a57b'), floorStyle: FLOORS[L.floorStyle] ? L.floorStyle : 'wood', wall: col(L.wall, '#4a3640'), p1: col(L.p1, '#1a73e8'), p2: col(L.p2, '#7c3aed'),
       chair: CHAIRS[L.chair] ? L.chair : 'gold', cloth: col(L.cloth, '#fffaf5'), flower: FLOWERS[L.flower] ? L.flower : 'rose', fc: col(L.fc, '#e0567f'),
-      grid: L.grid === true, snap: L.snap !== false, measure: L.measure === true, groomRight: L.groomRight !== false, items: [] };
+      grid: L.grid === true, snap: L.snap !== false, measure: L.measure === true, groomRight: L.sidesSet ? L.groomRight === true : false, sidesSet: true,
+      wed: L.wed === true, groomLabel: String(L.groomLabel || 'Groom').slice(0, 20), brideLabel: String(L.brideLabel || 'Bride').slice(0, 20), items: [] };
     (Array.isArray(L.items) ? L.items : []).slice(0, 400).forEach((r, i) => {
       if (!r || typeof r !== 'object') return;
       const savedType = String(r.type || '');
@@ -197,7 +198,8 @@
 
   function tableSvg(ctx, L, it, o) {
     const w = it.w, h = it.h, hw = w / 2, hh = h / 2, round = it.shape === 'round';
-    let cloth = it.side === 'groom' ? '#dbe8fb' : it.side === 'bride' ? '#fde0ec' : L.cloth;
+    const sc = L.wed ? (it.side === 'groom' ? '#2563eb' : it.side === 'bride' ? '#ec4899' : '') : '';
+    let cloth = sc ? (it.side === 'groom' ? '#bfd6ff' : '#ffc6e0') : L.cloth;
     if (it.color) cloth = it.color;
     const hot = o.target === it.id, ch = it.chair || L.chair, taken = o.occupancy && o.occupancy[it.tableId] || 0;
     let b = '';
@@ -218,6 +220,12 @@
     const kind = it.flower || L.flower, fc = it.fc || L.fc, r = Math.min(0.46, Math.min(w, h) * 0.23);
     if (round || it.shape === 'square') b += ctx.bouquet(kind, fc, 0, 0, r, hash(it.id));
     else { const n = Math.max(1, Math.round(w / 1.4)); for (let i = 0; i < n; i++) b += ctx.bouquet(kind, fc, -hw + (i + 0.5) * w / n, 0, Math.min(r, 0.26), hash(it.id) + i); }
+    if (sc) b += top('none', 0.04, ' stroke="' + sc + '" stroke-width=".13"');
+    if (sc) {
+      const who = String(it.side === 'groom' ? L.groomLabel : L.brideLabel).toUpperCase(), tw = Math.max(0.9, who.length * 0.17 + 0.25);
+      b += '<g transform="rotate(' + -(it.rot || 0) + ')"' + '>' + C_(0, -Math.min(hw, hh) - 0.02, 0.27, sc, ' stroke="#fff" stroke-width=".07"') +
+        '<g transform="translate(0 ' + f(Math.min(hw, hh) + 0.02) + ')">' + R_(-tw / 2, -0.17, tw, 0.34, sc, 0.17, ' stroke="#fff" stroke-width=".04"') + txt(who, 0.23, '#ffffff') + '</g></g>';
+    }
     if (hot) b += top('none', 0.06, ' stroke="' + L.p1 + '" stroke-width=".12"');
     if (o.labels !== false) {
       const lab = it.label || 'Table', size = clamp(fit(lab, Math.max(w, 1.5), 0.62, 0.4), 0.22, 0.4);
@@ -364,6 +372,14 @@
       const it = L.items.find(i => i.id === o.sel);
       if (it) s += '<g pointer-events="none">' + gaps(L, it).filter(g => g.d > 0.05).map(g => dimLine(g.x1, g.y1, g.x2, g.y2, m1(g.d), g.d < 0.9 && TYPES[it.type].blocks ? '#d12e5f' : '#1a73e8')).join('') + '</g>';
     }
+    if (L.wed) {
+      const leftIsGroom = L.groomRight !== true;
+      [[W * 0.2, leftIsGroom], [W * 0.8, !leftIsGroom]].forEach(([x, g]) => {
+        const who = String(g ? L.groomLabel : L.brideLabel).toUpperCase() + "'S SIDE", tw = who.length * 0.3 + 1.1;
+        s += '<g pointer-events="none" transform="translate(' + f(x) + ' ' + f(H - 0.85) + ')">' + R_(-tw / 2, -0.4, tw, 0.8, '#fff', 0.4, ' stroke="' + (g ? '#2563eb' : '#ec4899') + '" stroke-width=".09"') +
+          C_(-tw / 2 + 0.42, 0, 0.22, g ? '#2563eb' : '#ec4899') + '<g transform="translate(.28 0)">' + txt(who, 0.38, '#2a1620') + '</g></g>';
+      });
+    }
     if (P) {
       s += P_(P.d, ' fill="none" stroke="#fff" stroke-width=".55" stroke-linecap="round" stroke-linejoin="round"');
       s += P_(P.d, ' fill="none" stroke="' + L.p1 + '" stroke-width=".32" stroke-linecap="round" stroke-linejoin="round"');
@@ -489,5 +505,102 @@
   }
   const newKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-  window.HALL = { TYPES, SHAPES, FLOWERS, FLOORS, CHAIRS, FLOWERY, esc, norm, blank, tableSize, tf, svg, plan, chairs, gaps, sheetNorm, sheetMerge, newKey };
+  /* ---------- bride / groom halves and hall size ---------- */
+  const GAP = 1.9, BOTTOM = 2.5;
+  const carpetOf = L => L.items.find(i => i.type === 'rug' && Math.abs(i.x - L.w / 2) < 2 && i.h > i.w);
+  const carpetW = L => { const r = carpetOf(L); return r ? r.w : 2.4; };
+  const signOf = (L, side) => (side === 'groom') === (L.groomRight === true) ? 1 : -1;
+  const sided = (L, it) => L.wed && it.type === 'table' && (it.side === 'groom' || it.side === 'bride');
+  const minOff = (L, it) => carpetW(L) / 2 + halfBox(it).x;
+  const wrongSide = (L, it) => sided(L, it) && (it.x - L.w / 2) * signOf(L, it.side) < minOff(L, it) - 0.05;
+  function keepSide(L, it) {
+    if (wrongSide(L, it)) it.x = clamp(L.w / 2 + signOf(L, it.side) * minOff(L, it), 0, L.w);
+  }
+
+  function measures(L, o) {
+    const mine = L.items.filter(i => i.type === 'table'), want = o.want || {};
+    const pad = (a, n) => { while (a.length < n) a.push(null); return a; };
+    let left, right;
+    if (L.wed) {
+      const g = mine.filter(i => i.side === 'groom'), b = mine.filter(i => i.side === 'bride');
+      const gl = pad(g, want.groom || 0), bl = pad(b, want.bride || 0);
+      left = L.groomRight === true ? bl : gl; right = L.groomRight === true ? gl : bl;
+      mine.filter(i => i.side !== 'groom' && i.side !== 'bride').forEach(i => {
+        const a = left.length <= right.length ? left : right, k = a.indexOf(null);
+        if (k < 0) a.push(i); else a[k] = i;
+      });
+    } else {
+      const all = pad(mine.slice(), want.total || 0), half = Math.ceil(all.length / 2);
+      left = all.slice(0, half); right = all.slice(half);
+    }
+    const z = tableSize('round', o.per || 10);
+    const tw = Math.max(0, ...mine.map(i => i.w)) || z.w, th = Math.max(0, ...mine.map(i => i.h)) || z.h;
+    const front = L.items.filter(i => ['stage', 'sofa', 'backdrop', 'dance'].includes(i.type) && i.y < L.h / 2);
+    const top = Math.max(4, ...front.map(i => i.y + halfBox(i).y + 1.5));
+    const inner = carpetW(L) / 2 + 0.8;
+    return { left, right, tw, th, top, inner, half: c => inner + c * tw + (c - 1) * GAP + 0.9 };
+  }
+  const shape = (w, h) => w * h * (1 + 0.5 * Math.abs(Math.log(w / h / 1.2)));
+  const newX = (L, i, W) => i.x < L.w * 0.25 ? i.x : i.x > L.w * 0.75 ? i.x + W - L.w : i.x + (W - L.w) / 2;
+
+  function sizeNeeded(L, o) {
+    const m = measures(L, o), n = Math.max(m.left.length, m.right.length);
+    let best = null;
+    for (let c = 1; c <= 12; c++) {
+      const rows = Math.ceil(n / c), w = Math.ceil(Math.max(12, 2 * m.half(c))), h = Math.ceil(Math.max(10, m.top + rows * m.th + Math.max(0, rows - 1) * GAP + BOTTOM));
+      if (w <= 100 && h <= 100 && (!best || shape(w, h) < best.score)) best = { w, h, score: shape(w, h) };
+    }
+    return best;
+  }
+
+  function slots(L, m, W, sign, c, count, maxH) {
+    const obs = L.items.filter(i => i.type !== 'table' && (TYPES[i.type].blocks || ['dance', 'vip', 'restroom'].includes(i.type)))
+      .map(i => ({ x: newX(L, i, W), y: i.y, r: halfBox(i) }));
+    const out = [];
+    for (let r = 0; r < 80 && out.length < count; r++) {
+      const y = m.top + m.th / 2 + r * (m.th + GAP);
+      if (maxH && y + m.th / 2 + BOTTOM > maxH) break;
+      for (let k = 0; k < c && out.length < count; k++) {
+        const x = W / 2 + sign * (m.inner + m.tw / 2 + k * (m.tw + GAP));
+        if (!obs.some(b => Math.abs(x - b.x) < m.tw / 2 + b.r.x + 0.6 && Math.abs(y - b.y) < m.th / 2 + b.r.y + 0.6)) out.push({ x, y });
+      }
+    }
+    return out;
+  }
+
+  function holds(L, o) {
+    const m = measures(L, o);
+    let c = 0; while (c < 12 && m.half(c + 1) <= L.w / 2) c++;
+    const count = sign => c ? slots(L, m, L.w, sign, c, 999, L.h).length : 0;
+    return { left: count(-1), right: count(1) };
+  }
+
+  function arrange(L, o) {
+    const m = measures(L, o);
+    let best = null;
+    for (let c = 1; c <= 12; c++) {
+      const W = Math.ceil(Math.max(L.w, 2 * m.half(c)) * 10) / 10; if (W > 100) break;
+      const a = slots(L, m, W, -1, c, m.left.length), b = slots(L, m, W, 1, c, m.right.length);
+      if (a.length < m.left.length || b.length < m.right.length) continue;
+      const low = Math.max(m.top, ...a.concat(b).map(p => p.y + m.th / 2));
+      const H = Math.ceil(Math.max(L.h, low + BOTTOM) * 10) / 10; if (H > 100) continue;
+      const score = W === L.w && H === L.h ? low - 1e9 : shape(W, H);
+      if (!best || score < best.score) best = { W, H, a, b, score };
+    }
+    if (!best) return false;
+    const { W, H, a, b } = best, rug = carpetOf(L), oldH = L.h;
+    L.items.forEach(i => {
+      if (i.type === 'table') return;
+      i.x = newX(L, i, W);
+      if ((i.type === 'entrance' || i.type === 'exit') && i.y > oldH * 0.75) i.y += H - oldH;
+    });
+    L.w = W; L.h = H;
+    [[m.left, a], [m.right, b]].forEach(([list, pos]) => list.forEach((it, k) => { if (it) Object.assign(it, { x: pos[k].x, y: pos[k].y, rot: 0 }); }));
+    const from = m.top - 1.2, to = H - 0.7;
+    const carpet = rug || norm({ w: W, h: H, items: [{ id: 'i_rug', type: 'rug', w: 2.4 }] }).items[0];
+    if (!rug) L.items.unshift(carpet);
+    Object.assign(carpet, { x: W / 2, y: (from + to) / 2, h: to - from, rot: 0 });
+    return true;
+  }
+  window.HALL = { TYPES, SHAPES, FLOWERS, FLOORS, CHAIRS, FLOWERY, esc, norm, blank, tableSize, tf, svg, plan, chairs, gaps, sheetNorm, sheetMerge, newKey, keepSide, wrongSide, sizeNeeded, holds, arrange };
 })();

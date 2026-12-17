@@ -214,7 +214,7 @@
       here.forEach(g => used.add(g));
       const t = S.tables.find(x => st.tid && same(x.id, st.tid)) || S.tables.find(x => low(tlabel(x)) === low(st.name));
       if (t) (d.byId[String(t.id)] = d.byId[String(t.id)] || []).push(...here);
-      else d.unlinked.push({ name: st.name, seats: st.seats, guests: here });
+      else d.unlinked.push({ name: st.name, seats: st.seats, side: st.side || '', guests: here });
     });
     d.loose = list.filter(g => !used.has(g));
     return d;
@@ -405,18 +405,20 @@
   }
 
   function renderSideGuests() {
-    const rows = [];
+    const rows = [], d = formData();
     S.tables.filter(t => t.side === cat).forEach(t => {
       formList(t.id).forEach(g => { if (hit(g.name, tlabel(t))) rows.push(readRow(g.name + (g.n > 1 ? ' +' + (g.n - 1) : ''), tlabel(t) + " \u00b7 celebrant's form")); });
       const p = passes(t.id); if (p && hit(tlabel(t))) rows.push(readRow(tlabel(t), p + ' table-card passes'));
       rsvps().filter(g => g.table_id && same(g.table_id, t.id)).sort(byName).forEach(g => { if (hit(g.name, tlabel(t))) rows.push(readRow(g.name + (party(g) > 1 ? ' +' + (party(g) - 1) : ''), tlabel(t) + ' \u00b7 RSVP')); });
     });
-    $('#sbList').innerHTML = rows.join('') || '<div class="muted" style="padding:14px;text-align:center">Nobody on this side yet. Give tables to this side in the Table names tab.</div>';
+    d.unlinked.filter(u => u.side === cat).forEach(u => u.guests.forEach(g => { if (hit(g.name, u.name)) rows.push(readRow(g.name + (g.n > 1 ? ' +' + (g.n - 1) : ''), u.name + " \u00b7 celebrant's form")); }));
+    $('#sbList').innerHTML = rows.join('') || '<div class="muted" style="padding:14px;text-align:center">No guests on this side yet.</div>';
   }
   function sideSummary() {
     if (cat !== 'groom' && cat !== 'bride') return '';
     const w = RULE.wed(), want = cat === 'groom' ? w.groom : w.bride, ts = S.tables.filter(t => t.side === cat);
-    const n = ts.reduce((s, t) => s + used(t.id) + formPeople(t.id), 0), seats = ts.reduce((s, t) => s + (+t.seats || 0), 0);
+    const extraN = formData().unlinked.filter(u => u.side === cat).reduce((s, u) => s + u.guests.reduce((a, g) => a + (g.dup ? 0 : g.n), 0), 0);
+    const n = ts.reduce((s, t) => s + used(t.id) + formPeople(t.id), extraN), seats = ts.reduce((s, t) => s + (+t.seats || 0), 0);
     const need = RULE.per() && want ? Math.ceil(want / RULE.per()) : 0;
     return `<div class="box" style="grid-column:1/-1;margin:0"><b>${E(sideLabel(cat))}</b>: ${ts.length} table${ts.length === 1 ? '' : 's'}${need ? ' of ' + need + ' needed' : ''} \u00b7 <b>${n}</b> guests${want ? ' of ' + want + ' \u00b7 <b>' + Math.max(0, want - n) + '</b> still to come' : ''} \u00b7 ${Math.max(0, seats - n)} seats free</div>`;
   }
@@ -450,33 +452,53 @@
         const mism = S.settings.wedding && t.side && g.side && g.side !== t.side;
         return `<span class="sb-c ${g.side || ''} ${mism ? 'warn' : ''}" draggable="true" data-gid="${E(g.id)}" title="${mism ? 'Different side from this table' : ''}">${E(g.name)}${party(g) > 1 ? ` <em>\u00d7${party(g)}</em>` : ''}<button type="button" data-unseat aria-label="Unseat ${E(g.name)}">\u00d7</button></span>`;
       }).join('');
-    const badge = S.settings.wedding && t.side ? `<span class="sb-sd ${t.side}">${E(sideLabel(t.side))}</span>` : '';
+    const badge = S.settings.wedding && t.side ? SIDES.dot(t.side) + `<span class="sb-sd ${t.side}">${E(sideLabel(t.side))}</span>` : '';
+    const pickSide = S.settings.wedding ? '<div style="display:flex;gap:6px;margin-top:10px">' + ['groom', 'bride'].map(s =>
+      `<button type="button" class="sb-f${t.side === s ? ' on' : ''}" data-sideset="${s}">${SIDES.dot(s)}${E(sideLabel(s))}</button>`).join('') + '</div>' : '';
     return `<div class="sb-t ${cls}" data-tid="${E(t.id)}">
       <div class="sb-th"><input type="checkbox" data-tpick="${E(t.id)}"${pick.has(String(t.id)) ? ' checked' : ''} aria-label="Select ${E(tlabel(t))}"><span class="sb-ic">${ICON[t.shape] || ICON.round}</span><div><b>${E(tlabel(t))}</b>${badge}</div>${done ? DONE : '<button class="btn btn-line btn-sm" type="button" data-tedit>Edit</button>'}</div>
       <div class="sb-bar"><i style="width:${pct}%"></i></div>
       <div class="sb-cnt">${E(info)}</div>
-      <div class="sb-ts">${chips || '<span class="muted">Drop RSVP guests here</span>'}</div></div>`;
+      <div class="sb-ts">${chips || '<span class="muted">Drop RSVP guests here</span>'}</div>${pickSide}</div>`;
   }
 
   function renderTables() {
-    const gs = guests(), d = formData();
+    const gs = guests(), d = formData(), sideView = cat === 'groom' || cat === 'bride';
     let list = S.tables;
     if (cat === 'rsvp') list = list.filter(t => !locked(t.id));
     else if (cat === 'cards') list = list.filter(t => hasPasses(t.id));
     else if (cat === 'form') list = list.filter(t => formList(t.id).length);
-    else if (cat === 'groom' || cat === 'bride') list = list.filter(t => t.side === cat);
+    else if (sideView) list = list.filter(t => t.side === cat);
     [...pick].forEach(id => { if (!S.tables.some(t => same(t.id, id))) pick.delete(id); });
-    const extra = cat === 'all' || cat === 'form' ? d.unlinked.map(u =>
-      `<div class="sb-t"><div class="sb-th"><div><b>${E(u.name)}</b></div>${DONE}</div><div class="sb-cnt">From the celebrant's form. Open the Hall map tab to add it to your table list.</div>
-       <div class="sb-ts">${u.guests.map(g => `<span class="sb-c">${E(g.name)}${g.n > 1 ? ` <em>\u00d7${g.n}</em>` : ''}</span>`).join('')}</div></div>`).join('') : '';
+    const loose = d.unlinked.filter(u => cat === 'all' || cat === 'form' || (sideView && u.side === cat));
+    const extra = loose.map(u =>
+      `<div class="sb-t"><div class="sb-th"><div>${SIDES.dot(u.side)}<b>${E(u.name)}</b></div>${DONE}</div><div class="sb-cnt">From the celebrant's form. Open the Hall map tab to add it to your table list.</div>
+       <div class="sb-ts">${u.guests.map(g => `<span class="sb-c">${E(g.name)}${g.n > 1 ? ` <em>\u00d7${g.n}</em>` : ''}</span>`).join('')}</div></div>`).join('');
+    const sideBtns = S.settings.wedding ? ['groom', 'bride'].map(s => `<button class="btn btn-line btn-sm" type="button" data-sidesel="${s}"${pick.size ? '' : ' disabled'}>${SIDES.dot(s)}Give selected to ${E(sideLabel(s))}</button>`).join('') : '';
     const bar = `<div class="box" style="grid-column:1/-1;margin:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
       <button class="btn btn-line btn-sm" type="button" data-tsel="all">Select all</button>
       <button class="btn btn-line btn-sm" type="button" data-tsel="empty">Select empty tables</button>
-      <button class="btn btn-line btn-sm" type="button" data-tsel="none">Clear</button>
+      <button class="btn btn-line btn-sm" type="button" data-tsel="none">Clear</button>${sideBtns}
       <button class="btn btn-sm" style="border:1px solid var(--bad);color:var(--bad)" type="button" data-tsel="del"${pick.size ? '' : ' disabled'}>Delete selected (${pick.size})</button></div>`;
-    $('#sbTables').innerHTML = sideSummary() + bar + (list.length || extra ? list.map(t => tableCard(t, gs)).join('') + extra
-      : '<div class="sb-empty">No tables for this view yet.</div>');
+    const unsided = sideView ? S.tables.filter(t => !t.side) : [];
+    const noSide = unsided.length ? `<div class="box" style="grid-column:1/-1;margin:0;border-color:var(--warn)"><b>${unsided.length} table(s) have no side yet.</b> <span class="muted">Press the groom or bride button on each card below.</span></div>` + unsided.map(t => tableCard(t, gs)).join('') : '';
+    const body = list.map(t => tableCard(t, gs)).join('') + extra;
+    $('#sbTables').innerHTML = sideSummary() + bar + (body || noSide ? body + noSide : '<div class="sb-empty">No tables for this view yet.</div>');
   }
+
+  async function giveSide(ids, side) {
+    for (const id of ids) {
+      const t = S.tables.find(x => same(x.id, id)); if (!t) continue;
+      const { error } = await SIDES.save(evId(), t, side);
+      if (error) { note(error.message); break; }
+    }
+    await fetchSeating();
+  }
+  $('#sbTables').addEventListener('click', e => {
+    const one = e.target.closest('[data-sideset]'), many = e.target.closest('[data-sidesel]');
+    if (one) giveSide([one.closest('[data-tid]').dataset.tid], one.dataset.sideset);
+    else if (many) giveSide([...pick], many.dataset.sidesel);
+  });
 
   const bud = document.createElement('div'); bud.className = 'box'; bud.id = 'sbBud'; bud.style.marginBottom = '14px';
   $('.sb-grid', sec).before(bud);
@@ -509,6 +531,8 @@
     $('#sbErr').textContent = S.err;
     $('#sbBody').hidden = !!S.err || !S.ready;
     if (S.err || !S.ready) return;
+    S.tables = SIDES.apply(S.tables, S.sheet);
+    S.tables = SIDES.apply(S.tables, S.sheet);
     const setup = getSetup();                    // second question: do the settings now, or skip?
     $('#sbSetupQ').hidden = setup !== null;
     $('#sbSetBox').hidden = setup !== 'open';
@@ -795,18 +819,36 @@
     }
   }
   let lastScan = '';
+  let gate = { ev: '', tables: [], settings: {} };
   async function showSeat(code) {
     if (!/^[A-Z0-9]{6,20}$/.test(code)) return;
-    if (getMode() === 'no') return;              // seating is switched off for this event
+    if (getMode() === 'no') return;
     try {
-      const { data } = await sb.rpc('guest_seat', { p_code: code });
-      if (!data || (!data.table && !data.side)) return;
-      const txt = [data.side, data.table].filter(Boolean).join(' \u00b7 ');
+      let side = '', txt = '';
+      const g = (typeof R !== 'undefined' ? R : []).find(r => String(r.ticket_code || '').toUpperCase() === code);
+      if (g && g.table_id) {
+        const id = evId();
+        if (gate.ev !== id || !gate.tables.some(t => same(t.id, g.table_id))) {
+          const [r, doc] = await Promise.all([sb.rpc('seating_load', { p_event: id }), SIDES.sheet(id)]);
+          if (r.data) gate = { ev: id, tables: SIDES.apply(r.data.tables, doc), settings: r.data.settings || {} };
+        }
+        const t = gate.tables.find(x => same(x.id, g.table_id));
+        if (t) {
+          side = gate.settings.wedding ? (t.side || g.side || '') : '';
+          const who = side ? (side === 'groom' ? gate.settings.groom_label || 'Groom' : gate.settings.bride_label || 'Bride') + "'s side" : '';
+          txt = [who, tlabel(t)].filter(Boolean).join(' \u00b7 ');
+        }
+      }
+      if (!txt) {
+        const { data } = await sb.rpc('guest_seat', { p_code: code });
+        if (data) txt = [data.side, data.table].filter(Boolean).join(' \u00b7 ');
+      }
+      if (!txt || lastScan !== code) return;
       $$('.gov').forEach(o => {
         if (o.hidden) return;
         let d = o.querySelector('.seat');
         if (!d) { d = document.createElement('div'); d.className = 'seat'; const s = o.querySelector('.s'); if (s) s.after(d); else o.prepend(d); }
-        d.textContent = txt;
+        d.innerHTML = (side ? '<span style="display:inline-block;width:.8em;height:.8em;border-radius:50%;border:3px solid #fff;margin-right:.3em;background:' + SIDES.COLOR[side] + '"></span>' : '') + E(txt);
       });
       const r = $('#gRes span');
       if (r && !r.textContent.includes(txt)) r.textContent += ' \u2014 ' + txt;

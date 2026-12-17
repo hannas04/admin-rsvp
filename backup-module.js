@@ -143,7 +143,7 @@
     try {
       const { data, error } = await sb.rpc('seating_load', { p_event: eventId });
       if (error || !data) return { settings: {}, tables: [], ok: false };
-      return { settings: data.settings || {}, tables: data.tables || [], ok: true };
+      return { settings: data.settings || {}, tables: SIDES.apply(data.tables, await SIDES.sheet(eventId)), ok: true };
     } catch (e) { return { settings: {}, tables: [], ok: false }; }
   }
 

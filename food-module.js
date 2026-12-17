@@ -56,7 +56,7 @@
       waiterVendor: d.waiterVendor && typeof d.waiterVendor === 'object' && !Array.isArray(d.waiterVendor) ? d.waiterVendor : {}
     };
   }
-  const mapTables = list => a(list).map(x => ({ id: String(x.id), no: +x.no || 0, name: x.name || '', seats: +x.seats || 0, side: x.side || '' })).sort((p, q) => p.no - q.no);
+  const mapTables = list => SIDES.apply(a(list).map(x => ({ id: String(x.id), no: +x.no || 0, name: x.name || '', seats: +x.seats || 0, side: SIDES.of(x) }))).sort((p, q) => p.no - q.no);
 
   /* which vendor serves which table: a chosen table beats a side, a side beats "every other table" */
   function computeAssign() {
