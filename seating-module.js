@@ -158,7 +158,7 @@
     <form id="sbForm">
       <div class="db">
         <label class="muted" id="sbCountW">How many tables to add<input class="in" id="sbCount" type="number" min="1" max="100" value="1"></label>
-        <label class="muted">Name (optional, leave empty for "Table 1, Table 2\u2026")<input class="in" id="sbN" maxlength="40" placeholder="e.g. Family table"></label>
+        <label class="muted">Name         <label class="muted">Table name. To add several named tables at once, write one name per line (optional)<textarea class="in" id="sbN" rows="3" placeholder="Family table&#10;Friends table"></textarea></label>
         <label class="muted">Seats<input class="in" id="sbSeats" type="number" min="1" max="60" value="8" required></label>
         <label class="muted" id="sbSideW">This table is for<select class="in" id="sbSide"></select></label>
         <label class="muted">Shape<select class="in" id="sbShape"><option value="round">Round table</option><option value="long">Long table</option><option value="head">Head table</option></select></label>
@@ -719,23 +719,33 @@
   }
   $('#sbAdd').addEventListener('click', () => openDlg(null));
   $('#sbDlgX').addEventListener('click', () => dlg.close());
-  $('#sbForm').addEventListener('submit', async e => {
+   $('#sbForm').addEventListener('submit', async e => {
     e.preventDefault();
     const seats = RULE.per() || Math.max(1, Math.min(60, +$('#sbSeats').value || 8));
     const sideV = S.settings.wedding ? $('#sbSide').value : '';
-    const shape = $('#sbShape').value, name = $('#sbN').value.trim(), ev = evId();
+    const shape = $('#sbShape').value, ev = evId();
+    const names = $('#sbN').value.split('\n').map(s => s.trim().slice(0, 40)).filter(Boolean);
+    const name = names[0] || '';
+    const count = Math.max(1, Math.min(100, +$('#sbCount').value || 1));
     if (editing && used(editing.id) + formPeople(editing.id) > seats) return note('This table already holds more than ' + seats + ' people. Move some first.');
+    const jobs = editing ? null : names.length > 1 ? names : (names.length === 1 && count > 1) ? Array.from({ length: count }, (_, i) => name + ' ' + (i + 1)) : null;
+    const total = editing ? 0 : jobs ? jobs.length : count;
     if (!editing && RULE.needed()) {
       const room = Math.max(0, RULE.needed() - S.tables.length);
-      if (Math.max(1, +$('#sbCount').value || 1) > room) return note('Only ' + room + ' more table' + (room === 1 ? '' : 's') + ' needed for ' + RULE.total() + ' guests.');
+      if (total > room) return note('Only ' + room + ' more table' + (room === 1 ? '' : 's') + ' needed for ' + RULE.total() + ' guests.');
     }
+    const taken = new Set(S.tables.filter(t => !editing || !same(t.id, editing.id)).map(t => low(tlabel(t))));
+    const clash = (editing ? [name] : jobs || (name ? [name] : [])).find(n => n && taken.has(low(n)));
+    if (clash) return note('A table called "' + clash + '" already exists. Choose another name.');
     try {
       if (editing) {
         await rpc('seating_save_table', { p_event: ev, p_id: editing.id, p_name: name, p_seats: seats, p_side: sideV, p_shape: shape });
+      } else if (jobs) {
+        for (const nm of jobs) await rpc('seating_save_table', { p_event: ev, p_id: null, p_name: nm, p_seats: seats, p_side: sideV, p_shape: shape });
+      } else if (count === 1) {
+        await rpc('seating_save_table', { p_event: ev, p_id: null, p_name: name, p_seats: seats, p_side: sideV, p_shape: shape });
       } else {
-        const n = Math.max(1, Math.min(100, +$('#sbCount').value || 1));
-        if (n === 1) await rpc('seating_save_table', { p_event: ev, p_id: null, p_name: name, p_seats: seats, p_side: sideV, p_shape: shape });
-        else await rpc('seating_make_tables', { p_event: ev, p_count: n, p_seats: seats, p_side: sideV, p_shape: shape });
+        await rpc('seating_make_tables', { p_event: ev, p_count: count, p_seats: seats, p_side: sideV, p_shape: shape });
       }
       dlg.close();
       await fetchSeating();

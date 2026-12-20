@@ -402,7 +402,7 @@
 
   /* ================================================================== CELEBRANT'S GUEST LIST */
   let sh = null, sheetErr = '', sheetBusy = false;
-  const sheetUrl = side => FIND_PAGE + 'list.html?k=' + sh.token + (side ? '&side=' + side : '');
+ const sheetUrl = side => FIND_PAGE + 'list.html?k=' + sh.token + (side ? '&side=' + side + '&w=' + encodeURIComponent(sideName(side)) : '');
   const copyOf = o => JSON.parse(JSON.stringify(o));
   const missing = m => /function|does not exist|schema cache|Could not find/i.test(m || '');
 
@@ -560,7 +560,7 @@
       const n = t.k ? atTable(t) : people(list), over = t.k && n > rowSeats(t), done = t.k && isComplete(t);
       const badge = !t.k ? String(n) : n + ' of ' + rowSeats(t) + (done ? ' ✓ Complete' : over ? ' — too many' : '');
       const sideSel = t => (t.k && wedSet.wedding) ? ' <select class="in" data-tside="' + E(t.k) + '" style="width:auto;padding:4px"><option value="">No side</option><option value="groom"' + (t.side === 'groom' ? ' selected' : '') + '>' + E(sideName('groom')) + '</option><option value="bride"' + (t.side === 'bride' ? ' selected' : '') + '>' + E(sideName('bride')) + '</option></select>' : '';
-      return `<div class="hm-card"><h4><span>${E(t.name)}${t.k ? ` <button type="button" class="btn btn-line btn-sm" data-hm="rename:${E(t.k)}">Rename</button>` : ''}${sideSel(t)}</span><small class="${over ? 'hm-over' : 'muted'}">${badge}</small></h4>
+      return `<div class="hm-card"><h4><span>${SIDES.dot(t.side)}${E(t.name)}${t.k ? ` <button type="button" class="btn btn-line btn-sm" data-hm="rename:${E(t.k)}">Rename</button>` : ''}${sideSel(t)}</span><small class="${over ? 'hm-over' : 'muted'}">${badge}</small></h4>
         ${list.map(g => guestRow(t, g, options)).join('')}
         ${t.k && n < rowSeats(t) ? `<div data-addrow="${E(t.k)}" style="display:grid;gap:6px;margin-top:8px">
           <input class="in" data-new="name" maxlength="60" placeholder="Guest name">
