@@ -38,6 +38,7 @@
 
   function paint() {
     const ev = evo(); if (!ev) { box.innerHTML = ''; wbox.innerHTML = ''; return; }
+        { const P = window.PLAN && PLAN.get(); box.hidden = !!(P && !P.legacy && !P.rsvp); }
     const all = (typeof R !== 'undefined' && Array.isArray(R) ? R : []).filter(r => r.status === 'attending');
     const rsvp = all.filter(r => r.source !== 'batch'), pass = all.filter(r => r.source === 'batch' && !RULE.isFormPass(r));
     const pr = rsvp.reduce((s, g) => s + party(g), 0), pc = pass.reduce((s, g) => s + party(g), 0);
@@ -168,6 +169,7 @@
 
   function paintWedding() {
     const ev = evo(); if (!ev) { wbox.innerHTML = ''; return; }
+        { const P = window.PLAN && PLAN.get(); wbox.hidden = !!(P && !P.legacy && (!P.wed || !P.rsvp)); if (wbox.hidden) return; }
     const ae = document.activeElement;
     if (wbox.contains(ae) && ae.tagName === 'INPUT' && ae.type !== 'checkbox') return;
     const on = !!(setW && setW.wedding), w = RULE.wed();
@@ -225,4 +227,221 @@
   }
   const sel = document.getElementById('evSel'); if (sel) sel.addEventListener('change', () => { sheetList = []; tablesList = []; seatsTotal = 0; loaded = false; setW = null; sheetDoc = { tables: [], guests: [] }; setTimeout(pull, 400); });
   setTimeout(pull, 2000); setInterval(() => { if (!document.hidden) pull(); }, 30000);
+})();
+/* ===== EVENT SETTINGS (plan): kind of event + features decide which tabs show ===== */
+(function () {
+  'use strict';
+  const evbar = document.querySelector('.evbar'), evSel = document.getElementById('evSel'), form = document.getElementById('evForm');
+  if (!evbar || !evSel || !form || typeof sb === 'undefined') return;
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const say = t => { if (typeof toast === 'function') toast(t); };
+  const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* blocked */ } } };
+  const KIND = 'plan';
+  const TYPES = { wedding: 'Wedding', birthday: 'Birthday party', social: 'Social gathering', corporate: 'Corporate event', other: 'Other event' };
+  const PRESET = { wedding: { rsvp: 1, seat: 1, form: 1, aso: 1, food: 0 }, other: { rsvp: 1, seat: 1, form: 0, aso: 0, food: 0 } };
+  const LEGACY = { v: 1, legacy: true, type: '', wed: false, rsvp: true, food: true, seat: true, form: true, aso: true, total: 0, per: 0, groom: 0, bride: 0 };
+  const key = id => 'plan-v1-' + id;
+  const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : '');
+  const int = (v, max) => Math.max(0, Math.min(max, Math.floor(+v) || 0));
+
+  function norm(p) {
+    if (!p || typeof p !== 'object') return LEGACY;
+    const type = TYPES[p.type] ? p.type : 'other', seat = !!p.seat, g = int(p.groom, 5000), b = int(p.bride, 5000);
+    const total = type === 'wedding' && g + b > 0 ? g + b : int(p.total, 5000);
+    return { v: 1, legacy: false, type, wed: type === 'wedding', rsvp: !!p.rsvp || seat, food: !!p.food, seat, form: seat && !!p.form, aso: !!p.aso, total, per: int(p.per, 60), groom: g, bride: b };
+  }
+  function get() {
+    const id = evId(); if (!id) return LEGACY;
+    try { const raw = ls.get(key(id)); return raw ? norm(JSON.parse(raw)) : LEGACY; } catch (e) { return LEGACY; }
+  }
+
+  /* ---------- styles ---------- */
+  const st = document.createElement('style');
+  st.textContent = `
+  body.pl-no-rsvp .nav[data-plan~="rsvp"],body.pl-no-seat .nav[data-plan~="seat"],body.pl-no-food .nav[data-plan~="food"],body.pl-no-aso .nav[data-plan~="aso"]{display:none!important}
+  .pl-f{display:grid;gap:12px}.pl-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .pl-h{font-weight:600;letter-spacing:.14em;text-transform:uppercase;font-size:.58rem;color:var(--soft)}
+  .pl-opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:10px;cursor:pointer}
+  .pl-opt input{margin-top:3px;accent-color:var(--acc)}.pl-opt small{display:block;color:var(--soft);font-size:.68rem}
+  .pl-sub{margin-left:22px}.pl-f [hidden]{display:none!important}`;
+  document.head.appendChild(st);
+
+  /* ---------- the fields (used in "New event" and in "Event settings") ---------- */
+  const fieldsHtml = () => `<div class="pl-f">
+    <label class="muted">Kind of event<select class="in" data-pl="type">${Object.entries(TYPES).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('')}</select></label>
+    <div data-pl-box="single"><label class="muted">Total guests expected<input class="in" data-pl="total" type="number" min="0" max="5000" placeholder="e.g. 200"></label></div>
+    <div class="pl-grid" data-pl-box="wed" hidden>
+      <label class="muted">Groom's side guests<input class="in" data-pl="groom" type="number" min="0" max="5000"></label>
+      <label class="muted">Bride's side guests<input class="in" data-pl="bride" type="number" min="0" max="5000"></label></div>
+    <label class="muted">Seats at each table<input class="in" data-pl="per" type="number" min="0" max="60" placeholder="e.g. 10"></label>
+    <div class="pl-h">What this event needs</div>
+    <label class="pl-opt"><input type="checkbox" data-pl="rsvp"><span><b>RSVP, QR check-in and access control</b><small>Guest RSVPs, WhatsApp passes, gate scanner, scanner links, pass design and print cards.</small></span></label>
+    <label class="pl-opt"><input type="checkbox" data-pl="food"><span><b>Digital menu and food ordering</b><small>Menu, vendors, QR ordering and kitchen orders.</small></span></label>
+    <label class="pl-opt"><input type="checkbox" data-pl="seat"><span><b>Tables, hall map and seat finder</b><small>Seating, table names, hall map, table passes and the door QR where guests find their seat. Includes RSVP.</small></span></label>
+    <label class="pl-opt pl-sub" data-pl-box="form" hidden><input type="checkbox" data-pl="form"><span><b>Host's guest list form</b><small>A link where the host types guests table by table.</small></span></label>
+    <label class="pl-opt"><input type="checkbox" data-pl="aso"><span><b>Aso-ebi orders</b><small>Orders tab and order figures.</small></span></label></div>`;
+
+  const field = (root, k) => $('[data-pl="' + k + '"]', root);
+  function sync(root) {
+    const wed = field(root, 'type').value === 'wedding', seat = field(root, 'seat').checked;
+    $('[data-pl-box="wed"]', root).hidden = !wed; $('[data-pl-box="single"]', root).hidden = wed;
+    if (seat) field(root, 'rsvp').checked = true;
+    field(root, 'rsvp').disabled = seat;
+    if (!seat) field(root, 'form').checked = false;
+    $('[data-pl-box="form"]', root).hidden = !seat;
+  }
+  function wire(root) {
+    root.addEventListener('change', e => {
+      if (e.target === field(root, 'type')) {
+        const P = PRESET[e.target.value] || PRESET.other;
+        ['rsvp', 'seat', 'form', 'aso', 'food'].forEach(k => { field(root, k).checked = !!P[k]; });
+      }
+      if (e.target === field(root, 'rsvp') && !field(root, 'rsvp').checked) field(root, 'seat').checked = false;
+      sync(root);
+    });
+  }
+  function fill(root, p) {
+    field(root, 'type').value = TYPES[p.type] ? p.type : 'other';
+    ['total', 'per', 'groom', 'bride'].forEach(k => { field(root, k).value = p[k] || ''; });
+    ['rsvp', 'food', 'seat', 'form', 'aso'].forEach(k => { field(root, k).checked = !!p[k]; });
+    sync(root);
+  }
+  function read(root) {
+    const o = { type: field(root, 'type').value };
+    ['total', 'per', 'groom', 'bride'].forEach(k => { o[k] = field(root, k).value; });
+    ['rsvp', 'food', 'seat', 'form', 'aso'].forEach(k => { o[k] = field(root, k).checked; });
+    return norm(o);
+  }
+  function check(p) {
+    if (p.seat && !p.per) return 'Type the seats at each table.';
+    if (p.seat && !p.total) return p.wed ? "Type the groom's and bride's guest numbers." : 'Type the total guests expected.';
+    return '';
+  }
+
+  /* ---------- New event form ---------- */
+  const NEW_DEFAULT = norm({ type: 'wedding', rsvp: 1, seat: 1, form: 1, aso: 1, per: 10 });
+  const newBox = document.createElement('div');
+  newBox.innerHTML = fieldsHtml();
+  $('.db', form).appendChild(newBox);
+  wire(newBox); fill(newBox, NEW_DEFAULT);
+  form.addEventListener('reset', () => setTimeout(() => fill(newBox, NEW_DEFAULT), 0));
+  document.addEventListener('submit', e => {
+    if (e.target !== form) return;
+    const msg = check(read(newBox));
+    if (msg) { e.preventDefault(); e.stopImmediatePropagation(); say(msg); }
+  }, true);
+
+  /* ---------- Event settings dialog (for any event, any time) ---------- */
+  const dlg = document.createElement('dialog');
+  dlg.id = 'plDlg';
+  dlg.innerHTML = `<div class="dh"><span>Event settings</span><button type="button" id="plX" aria-label="Close" style="font-size:1.5rem">\u00d7</button></div>
+    <div class="db"><p class="muted" id="plEv"></p><div id="plBox"></div>
+      <p class="muted">Switching a feature off only hides its tabs. Nothing is deleted, and you can switch it back on at any time.</p></div>
+    <div class="df"><button class="btn btn-acc" type="button" id="plSave">Save settings</button><button class="btn btn-line" type="button" id="plCancel">Cancel</button></div>`;
+  document.body.appendChild(dlg);
+  const setBox = $('#plBox', dlg); setBox.innerHTML = fieldsHtml(); wire(setBox);
+
+  const btn = document.createElement('button');
+  btn.id = 'evPlan'; btn.type = 'button'; btn.className = 'btn btn-line btn-sm'; btn.textContent = 'Event settings'; btn.hidden = true;
+  evbar.insertBefore(btn, $('#evAso') || $('#evInfo'));
+  btn.onclick = () => {
+    if (typeof EV === 'undefined' || !EV) return say('Pick an event first.');
+    let p = get();
+    if (p.legacy) {                    // an older event: start from what it already uses
+      const w = window.RULE ? RULE.wed() : { on: false, groom: 0, bride: 0 };
+      p = norm({ type: w.on ? 'wedding' : 'other', rsvp: 1, seat: 1, form: 1, food: 1, aso: typeof asoOn === 'function' ? asoOn() : true,
+        total: window.RULE ? RULE.total() : 0, per: window.RULE ? RULE.per() : 0, groom: w.groom, bride: w.bride });
+    }
+    $('#plEv', dlg).textContent = 'For ' + EV.title;
+    fill(setBox, p); dlg.showModal();
+  };
+  $('#plX', dlg).onclick = $('#plCancel', dlg).onclick = () => dlg.close();
+  $('#plSave', dlg).onclick = async () => {
+    const p = read(setBox), msg = check(p);
+    if (msg) return say(msg);
+    const b = $('#plSave', dlg); b.disabled = true;
+    try { await commit(evId(), p); dlg.close(); say('Event settings saved'); }
+    catch (e) { say('Could not save: ' + (e.message || e)); }
+    finally { b.disabled = false; }
+  };
+
+  /* ---------- saving ---------- */
+  async function setWedding(id, p) {
+    try {
+      const s = await sb.rpc('seating_load', { p_event: id }), set = (s.data && s.data.settings) || {};
+      if (!!set.wedding !== p.wed) await sb.rpc('seating_set_wedding', { p_event: id, p_wedding: p.wed, p_groom: set.groom_label || 'Groom', p_bride: set.bride_label || 'Bride' });
+    } catch (e) { /* seating.sql not run yet */ }
+  }
+  async function commit(id, p) {
+    ls.set(key(id), JSON.stringify(p));
+    try {
+      const r = await sb.from('event_invoices').upsert({ event_id: id, kind: KIND, data: p, updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' });
+      if (r.error) say('Saved on this device only: ' + r.error.message);
+    } catch (e) { /* offline: stays on this device */ }
+    ls.set('seating-mode-v1-' + id, p.seat ? 'yes' : 'no');
+    if (p.seat && !ls.get('seating-setup-v1-' + id)) ls.set('seating-setup-v1-' + id, 'skip');
+    ls.set('hall-sheet-on-v1-' + id, p.form ? 'yes' : 'no');
+    if (evId() === String(id)) {
+      if (p.rsvp || p.seat) {
+        await setWedding(id, p);
+        if (window.RULE) await RULE.save(p.wed ? p.groom + p.bride : p.total, p.per, p.wed ? { on: true, groom: p.groom, bride: p.bride } : { on: false, groom: 0, bride: 0 });
+      }
+      if ((EV.aso_ebi !== false) !== p.aso) {
+        const r = await sb.from('events').update({ aso_ebi: p.aso }).eq('id', id);
+        if (!r.error) { EV.aso_ebi = p.aso; if (typeof applyAso === 'function') applyAso(); }
+      }
+    }
+    apply();
+    if (typeof render === 'function') render();
+    document.dispatchEvent(new CustomEvent('rulechange'));
+  }
+
+  /* ---------- showing and hiding tabs ---------- */
+  const MAP = { 'RSVPs': 'rsvp', 'Gate': 'rsvp', 'Scanners': 'rsvp', 'Pass design': 'rsvp', 'Cards': 'rsvp', 'Table cards': 'rsvp seat',
+    'Seating': 'seat', 'Table names': 'seat', 'Hall map': 'seat', 'Food': 'food', 'Orders': 'aso' };
+  function apply() {
+    const p = get();
+    $$('.nav').forEach(b => {
+      const t = [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+      if (MAP[t] && b.dataset.plan !== MAP[t]) b.dataset.plan = MAP[t];
+    });
+    document.body.classList.toggle('pl-no-rsvp', !p.rsvp);
+    document.body.classList.toggle('pl-no-seat', !p.seat);
+    document.body.classList.toggle('pl-no-food', !p.food);
+    document.body.classList.toggle('pl-no-aso', !p.aso);
+    if (typeof EVENT !== 'undefined') EVENT.kind = p.type;
+    const on = $('.nav.on');
+    if (on && getComputedStyle(on).display === 'none') { const o = $('.nav[data-v="overview"]'); if (o) o.click(); }
+  }
+
+  /* ---------- keep the saved plan in step across devices ---------- */
+  async function pull() {
+    const id = evId(); if (!id || (typeof OFFLINE !== 'undefined' && OFFLINE)) return;
+    try {
+      const { data, error } = await sb.from('event_invoices').select('data').eq('event_id', id).eq('kind', KIND);
+      if (error || evId() !== id) return;
+      const d = data && data[0] && data[0].data;
+      if (d) { const s = JSON.stringify(norm(d)); if (ls.get(key(id)) !== s) { ls.set(key(id), s); apply(); document.dispatchEvent(new CustomEvent('rulechange')); } }
+      else if (ls.get(key(id))) sb.from('event_invoices').upsert({ event_id: id, kind: KIND, data: JSON.parse(ls.get(key(id))), updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' }).then(() => {}, () => {});
+    } catch (e) { /* offline */ }
+  }
+  let last = '', staged = null;
+  setInterval(() => {
+    const id = evId();
+    if (id !== last) { last = id; pull(); }
+    btn.hidden = !(id && typeof SUPER !== 'undefined' && SUPER);
+    apply();
+  }, 1000);
+  setInterval(() => { if (!document.hidden) pull(); }, 60000);
+
+  /* called by index.html when a new event is created */
+  window.PLAN = {
+    get, apply,
+    stage(id) { staged = read(newBox); ls.set(key(id), JSON.stringify(staged)); },
+    async finish(id) {
+      try { await commit(String(id), staged || get()); } catch (e) { say('Event created, but settings were not fully applied: ' + (e.message || e)); }
+      staged = null;
+      evSel.dispatchEvent(new Event('change'));
+    }
+  };
 })();
