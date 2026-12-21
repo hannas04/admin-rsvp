@@ -248,7 +248,8 @@
     if (!p || typeof p !== 'object') return LEGACY;
     const type = TYPES[p.type] ? p.type : 'other', seat = !!p.seat, g = int(p.groom, 5000), b = int(p.bride, 5000);
     const total = type === 'wedding' && g + b > 0 ? g + b : int(p.total, 5000);
-    return { v: 1, legacy: false, type, wed: type === 'wedding', rsvp: !!p.rsvp || seat, food: !!p.food, seat, form: seat && !!p.form, aso: !!p.aso, total, per: int(p.per, 60), groom: g, bride: b };
+    const tabs = seat || !!p.food;
+    return { v: 1, legacy: false, type, wed: type === 'wedding', rsvp: !!p.rsvp || seat || !!p.food, food: !!p.food, seat, tabs, form: seat && !!p.form, aso: !!p.aso, total, per: int(p.per, 60), groom: g, bride: b };
   }
   function get() {
     const id = evId(); if (!id) return LEGACY;
@@ -258,7 +259,7 @@
   /* ---------- styles ---------- */
   const st = document.createElement('style');
   st.textContent = `
-  body.pl-no-rsvp .nav[data-plan~="rsvp"],body.pl-no-seat .nav[data-plan~="seat"],body.pl-no-food .nav[data-plan~="food"],body.pl-no-aso .nav[data-plan~="aso"]{display:none!important}
+   body.pl-no-rsvp .nav[data-plan~="rsvp"],body.pl-no-seat .nav[data-plan~="seat"],body.pl-no-tabs .nav[data-plan~="tabs"],body.pl-no-food .nav[data-plan~="food"],body.pl-no-aso .nav[data-plan~="aso"]{display:none!important}
   .pl-f{display:grid;gap:12px}.pl-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .pl-h{font-weight:600;letter-spacing:.14em;text-transform:uppercase;font-size:.58rem;color:var(--soft)}
   .pl-opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:10px;cursor:pointer}
@@ -276,17 +277,17 @@
     <label class="muted">Seats at each table<input class="in" data-pl="per" type="number" min="0" max="60" placeholder="e.g. 10"></label>
     <div class="pl-h">What this event needs</div>
     <label class="pl-opt"><input type="checkbox" data-pl="rsvp"><span><b>RSVP, QR check-in and access control</b><small>Guest RSVPs, WhatsApp passes, gate scanner, scanner links, pass design and print cards.</small></span></label>
-    <label class="pl-opt"><input type="checkbox" data-pl="food"><span><b>Digital menu and food ordering</b><small>Menu, vendors, QR ordering and kitchen orders.</small></span></label>
+    <label class="pl-opt"><input type="checkbox" data-pl="food"><span><b>Digital menu and food ordering</b><small>Menu, vendors, QR ordering and kitchen orders. Food is served by table, so this also turns on Seating and Table names.</small></span></label>
     <label class="pl-opt"><input type="checkbox" data-pl="seat"><span><b>Tables, hall map and seat finder</b><small>Seating, table names, hall map, table passes and the door QR where guests find their seat. Includes RSVP.</small></span></label>
     <label class="pl-opt pl-sub" data-pl-box="form" hidden><input type="checkbox" data-pl="form"><span><b>Host's guest list form</b><small>A link where the host types guests table by table.</small></span></label>
     <label class="pl-opt"><input type="checkbox" data-pl="aso"><span><b>Aso-ebi orders</b><small>Orders tab and order figures.</small></span></label></div>`;
 
   const field = (root, k) => $('[data-pl="' + k + '"]', root);
   function sync(root) {
-    const wed = field(root, 'type').value === 'wedding', seat = field(root, 'seat').checked;
+    const wed = field(root, 'type').value === 'wedding', seat = field(root, 'seat').checked, food = field(root, 'food').checked;
     $('[data-pl-box="wed"]', root).hidden = !wed; $('[data-pl-box="single"]', root).hidden = wed;
-    if (seat) field(root, 'rsvp').checked = true;
-    field(root, 'rsvp').disabled = seat;
+    if (seat || food) field(root, 'rsvp').checked = true;
+    field(root, 'rsvp').disabled = seat || food;
     if (!seat) field(root, 'form').checked = false;
     $('[data-pl-box="form"]', root).hidden = !seat;
   }
@@ -296,7 +297,7 @@
         const P = PRESET[e.target.value] || PRESET.other;
         ['rsvp', 'seat', 'form', 'aso', 'food'].forEach(k => { field(root, k).checked = !!P[k]; });
       }
-      if (e.target === field(root, 'rsvp') && !field(root, 'rsvp').checked) field(root, 'seat').checked = false;
+           if (e.target === field(root, 'rsvp') && !field(root, 'rsvp').checked) { field(root, 'seat').checked = false; field(root, 'food').checked = false; }
       sync(root);
     });
   }
@@ -313,8 +314,8 @@
     return norm(o);
   }
   function check(p) {
-    if (p.seat && !p.per) return 'Type the seats at each table.';
-    if (p.seat && !p.total) return p.wed ? "Type the groom's and bride's guest numbers." : 'Type the total guests expected.';
+    if (p.tabs && !p.per) return 'Type the seats at each table.';
+    if (p.tabs && !p.total) return p.wed ? "Type the groom's and bride's guest numbers." : 'Type the total guests expected.';               
     return '';
   }
 
@@ -378,8 +379,8 @@
       const r = await sb.from('event_invoices').upsert({ event_id: id, kind: KIND, data: p, updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' });
       if (r.error) say('Saved on this device only: ' + r.error.message);
     } catch (e) { /* offline: stays on this device */ }
-    ls.set('seating-mode-v1-' + id, p.seat ? 'yes' : 'no');
-    if (p.seat && !ls.get('seating-setup-v1-' + id)) ls.set('seating-setup-v1-' + id, 'skip');
+     ls.set('seating-mode-v1-' + id, p.tabs ? 'yes' : 'no');
+     if (p.tabs && !ls.get('seating-setup-v1-' + id)) ls.set('seating-setup-v1-' + id, 'skip');
     ls.set('hall-sheet-on-v1-' + id, p.form ? 'yes' : 'no');
     if (evId() === String(id)) {
       if (p.rsvp || p.seat) {
@@ -397,8 +398,8 @@
   }
 
   /* ---------- showing and hiding tabs ---------- */
-  const MAP = { 'RSVPs': 'rsvp', 'Gate': 'rsvp', 'Scanners': 'rsvp', 'Pass design': 'rsvp', 'Cards': 'rsvp', 'Table cards': 'rsvp seat',
-    'Seating': 'seat', 'Table names': 'seat', 'Hall map': 'seat', 'Food': 'food', 'Orders': 'aso' };
+   const MAP = { 'RSVPs': 'rsvp', 'Gate': 'rsvp', 'Scanners': 'rsvp', 'Pass design': 'rsvp', 'Cards': 'rsvp', 'Table cards': 'seat',
+    'Hall map': 'seat', 'Seating': 'tabs', 'Table names': 'tabs', 'Food': 'food', 'Orders': 'aso' };
   function apply() {
     const p = get();
     $$('.nav').forEach(b => {
@@ -407,6 +408,7 @@
     });
     document.body.classList.toggle('pl-no-rsvp', !p.rsvp);
     document.body.classList.toggle('pl-no-seat', !p.seat);
+        document.body.classList.toggle('pl-no-tabs', !p.tabs);
     document.body.classList.toggle('pl-no-food', !p.food);
     document.body.classList.toggle('pl-no-aso', !p.aso);
     if (typeof EVENT !== 'undefined') EVENT.kind = p.type;
