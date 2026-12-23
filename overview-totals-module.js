@@ -239,17 +239,19 @@
   const KIND = 'plan';
   const TYPES = { wedding: 'Wedding', birthday: 'Birthday party', social: 'Social gathering', corporate: 'Corporate event', other: 'Other event' };
   const PRESET = { wedding: { rsvp: 1, seat: 1, form: 1, aso: 1, food: 0 }, other: { rsvp: 1, seat: 1, form: 0, aso: 0, food: 0 } };
-  const LEGACY = { v: 1, legacy: true, type: '', wed: false, rsvp: true, food: true, seat: true, form: true, aso: true, total: 0, per: 0, groom: 0, bride: 0 };
+  const LEGACY = { v: 1, legacy: true, type: '', wed: false, rsvp: true, food: true, seat: true, tables: 0, foodOnly: false, form: true, aso: true, total: 0, per: 0, groom: 0, bride: 0 };
   const key = id => 'plan-v1-' + id;
   const evId = () => (typeof EV !== 'undefined' && EV ? String(EV.id) : '');
   const int = (v, max) => Math.max(0, Math.min(max, Math.floor(+v) || 0));
 
   function norm(p) {
     if (!p || typeof p !== 'object') return LEGACY;
-    const type = TYPES[p.type] ? p.type : 'other', seat = !!p.seat, g = int(p.groom, 5000), b = int(p.bride, 5000);
-    const total = type === 'wedding' && g + b > 0 ? g + b : int(p.total, 5000);
-    const tabs = seat || !!p.food;
-    return { v: 1, legacy: false, type, wed: type === 'wedding', rsvp: !!p.rsvp || seat || !!p.food, food: !!p.food, seat, tabs, form: seat && !!p.form, aso: !!p.aso, total, per: int(p.per, 60), groom: g, bride: b };
+    const type = TYPES[p.type] ? p.type : 'other', seat = !!p.seat, food = !!p.food, foodOnly = food && !seat;
+    const per = int(p.per, 60), tablesN = int(p.tables, 500), g = int(p.groom, 5000), b = int(p.bride, 5000);
+    const wed = type === 'wedding' && !foodOnly;
+    const total = foodOnly ? tablesN * per : (wed && g + b > 0 ? g + b : int(p.total, 5000));
+    const tabs = seat || food;
+    return { v: 1, legacy: false, type, wed, rsvp: !!p.rsvp || seat || food, food, seat, tabs, foodOnly, form: seat && !!p.form, aso: !!p.aso, total, per, tables: tablesN, groom: g, bride: b };
   }
   function get() {
     const id = evId(); if (!id) return LEGACY;
@@ -274,6 +276,7 @@
     <div class="pl-grid" data-pl-box="wed" hidden>
       <label class="muted">Groom's side guests<input class="in" data-pl="groom" type="number" min="0" max="5000"></label>
       <label class="muted">Bride's side guests<input class="in" data-pl="bride" type="number" min="0" max="5000"></label></div>
+          <div data-pl-box="tbl" hidden><label class="muted">Number of tables in the hall<input class="in" data-pl="tables" type="number" min="0" max="500" placeholder="e.g. 20"></label></div>
     <label class="muted">Seats at each table<input class="in" data-pl="per" type="number" min="0" max="60" placeholder="e.g. 10"></label>
     <div class="pl-h">What this event needs</div>
     <label class="pl-opt"><input type="checkbox" data-pl="rsvp"><span><b>RSVP, QR check-in and access control</b><small>Guest RSVPs, WhatsApp passes, gate scanner, scanner links, pass design and print cards.</small></span></label>
@@ -285,7 +288,10 @@
   const field = (root, k) => $('[data-pl="' + k + '"]', root);
   function sync(root) {
     const wed = field(root, 'type').value === 'wedding', seat = field(root, 'seat').checked, food = field(root, 'food').checked;
-    $('[data-pl-box="wed"]', root).hidden = !wed; $('[data-pl-box="single"]', root).hidden = wed;
+    const foodOnly = food && !seat;
+    $('[data-pl-box="wed"]', root).hidden = !wed || foodOnly;
+    $('[data-pl-box="single"]', root).hidden = wed || foodOnly;
+    $('[data-pl-box="tbl"]', root).hidden = !foodOnly;
     if (seat || food) field(root, 'rsvp').checked = true;
     field(root, 'rsvp').disabled = seat || food;
     if (!seat) field(root, 'form').checked = false;
@@ -303,19 +309,20 @@
   }
   function fill(root, p) {
     field(root, 'type').value = TYPES[p.type] ? p.type : 'other';
-    ['total', 'per', 'groom', 'bride'].forEach(k => { field(root, k).value = p[k] || ''; });
+    ['total', 'per', 'groom', 'bride', 'tables'].forEach(k => { field(root, k).value = p[k] || ''; });
     ['rsvp', 'food', 'seat', 'form', 'aso'].forEach(k => { field(root, k).checked = !!p[k]; });
     sync(root);
   }
   function read(root) {
     const o = { type: field(root, 'type').value };
-    ['total', 'per', 'groom', 'bride'].forEach(k => { o[k] = field(root, k).value; });
+    ['total', 'per', 'groom', 'bride', 'tables'].forEach(k => { o[k] = field(root, k).value; });
     ['rsvp', 'food', 'seat', 'form', 'aso'].forEach(k => { o[k] = field(root, k).checked; });
     return norm(o);
   }
   function check(p) {
+        if (p.foodOnly) return !p.per ? 'Type the seats at each table.' : !p.tables ? 'Type the number of tables in the hall.' : '';
     if (p.tabs && !p.per) return 'Type the seats at each table.';
-    if (p.tabs && !p.total) return p.wed ? "Type the groom's and bride's guest numbers." : 'Type the total guests expected.';               
+    if (p.tabs && !p.total) return p.wed ? "Type the groom's and bride's guest numbers." : 'Type the total guests expected.';          
     return '';
   }
 
@@ -398,8 +405,8 @@
   }
 
   /* ---------- showing and hiding tabs ---------- */
-   const MAP = { 'RSVPs': 'rsvp', 'Gate': 'rsvp', 'Scanners': 'rsvp', 'Pass design': 'rsvp', 'Cards': 'rsvp', 'Table cards': 'seat',
-    'Hall map': 'seat', 'Seating': 'tabs', 'Table names': 'tabs', 'Food': 'food', 'Orders': 'aso' };
+     const MAP = { 'RSVPs': 'rsvp', 'Gate': 'rsvp', 'Scanners': 'rsvp', 'Pass design': 'rsvp', 'Cards': 'rsvp', 'Table cards': 'seat',
+    'Hall map': 'seat', 'Seating': 'seat', 'Table names': 'tabs', 'Food': 'food', 'Waiters': 'food', 'Orders': 'aso' };
   function apply() {
     const p = get();
     $$('.nav').forEach(b => {

@@ -594,7 +594,7 @@
   function readiness() {
     const items = cfg.items.filter(i => i.active), assign = computeAssign(), un = tables.filter(t => !assign[t.id]);
     const checks = [
-      [tables.length > 0, tables.length ? tables.length + ' tables found' : 'No tables. Create them in the Seating tab.'],
+      [tables.length > 0, tables.length ? tables.length + ' tables found' : 'No tables. Create them in the Table names tab.'],
       [items.length > 0, items.length ? items.length + ' food items on the menu' : 'No food items yet (Menu tab).'],
       [cfg.vendors.length > 0, cfg.vendors.length ? cfg.vendors.length + ' vendor' + (cfg.vendors.length > 1 ? 's' : '') : 'No vendors yet (Vendors tab). Orders still work, but no vendor is shown.'],
       [!cfg.vendors.length || !un.length, !un.length ? 'Every table has a vendor' : un.length + ' table(s) with no vendor: ' + un.map(tlabel).join(', ')],
@@ -616,15 +616,33 @@
       <div class="box fd-box"><h3>Settings</h3><div style="display:grid;gap:12px">
         <label class="muted">Welcome message on the guest page<textarea class="in" data-k="set" data-f="welcome" maxlength="200" rows="2" placeholder="Choose your meal. Enjoy the celebration!" style="margin-top:6px">${E(cfg.welcome)}</textarea></label>
         <label class="muted">Extra plates allowed per table (on top of its seats)<input class="in" data-k="set" data-f="extra" type="number" min="0" max="20" value="${cfg.extra}" style="margin-top:6px"></label>
-        <label class="fd-chk"><input type="checkbox" data-k="set" data-f="showVendor" ${cfg.showVendor ? 'checked' : ''}> Show guests which vendor serves their table</label></div></div></div>
+        <label class="fd-chk"><input type="checkbox" data-k="set" data-f="showVendor" ${cfg.showVendor ? 'checked' : ''}>         <label class="fd-chk"><input type="checkbox" data-k="set" data-f="showVendor" ${cfg.showVendor ? 'checked' : ''}> Show guests which vendor serves their table</label>
+        <label class="fd-chk" style="white-space:normal"><input type="checkbox" id="fdMulti" disabled> Allow one phone to order for more than one seat</label></div></div></div>
       <div class="box fd-box"><div class="fd-hd"><h3>QR cards for each table (optional)</h3><button class="btn btn-acc btn-sm" type="button" data-act="zipcards"${tables.length ? '' : ' disabled'}>Download all table cards (ZIP)</button></div>
         <p class="muted">A card per table: the QR opens the menu with that table already filled in. Guests can still change the number.</p>
         <div class="tw" style="margin-top:10px"><table style="min-width:420px"><tbody>${tables.map(t => `<tr><td><b>${E(tlabel(t))}</b></td><td class="muted">${t.seats} seats</td><td style="text-align:right"><button class="btn btn-line btn-sm" type="button" data-act="copy" data-l="${E(tableLink(t))}">Copy link</button> <button class="btn btn-line btn-sm" type="button" data-act="tablecard" data-t="${E(t.id)}">Download card</button></td></tr>`).join('') || '<tr><td class="empty">No tables yet.</td></tr>'}</tbody></table></div>
         <p class="muted" id="fdZipMsg" style="margin-top:10px;font-weight:600"></p></div>`;
+            loadMulti();
     if (typeof qrcode === 'function') {
       const cv = $('#fdQrC'), q = qrCanvas(link, 190); cv.width = q.width; cv.height = q.height; cv.getContext('2d').drawImage(q, 0, 0);
     }
   }
+    async function loadMulti() {
+    const id = eid(); if (!id) return;
+    const { data, error } = await sb.from('event_invoices').select('data').eq('event_id', id).eq('kind', 'food-phone');
+    const box = $('#fdMulti'); if (!box || eid() !== id) return;
+    if (error) return say('Could not load the phone setting: ' + error.message);
+    box.checked = !(data && data[0] && data[0].data && data[0].data.multi === false);
+    box.disabled = false;
+  }
+  sec.addEventListener('change', async e => {
+    if (e.target.id !== 'fdMulti') return;
+    const box = e.target, on = box.checked;
+    const { error } = await sb.from('event_invoices').upsert({ event_id: eid(), kind: 'food-phone', data: { multi: on }, updated_at: new Date().toISOString() }, { onConflict: 'event_id,kind' });
+    if (error) { box.checked = !on; return say('Not saved: ' + error.message); }
+    say(on ? 'One phone can now order for several seats' : 'Each phone can now order for one seat only');
+  });
+
 
   /* ================================================================== events */
   const find = (k, id) => k === 'item' ? cfg.items.find(x => x.id === id) : k === 'cat' ? cfg.categories.find(x => x.id === id) : k === 'vendor' ? cfg.vendors.find(x => x.id === id) : cfg;
